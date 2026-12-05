@@ -80,11 +80,16 @@ FlClash 没有覆写链（不能 script + YAML 叠加），所以用构建脚本
 > （旧的 `{ value, proxy }` 数组写法也兼容）。  
 > 详见 [应用级分流](traffic-entry.md#应用级分流指定应用走指定组)。最外层「哪些 App 进 VPN」由 FlClash 的「应用」页控制。
 >
-> **手机端没有 `listeners`，所以「固定走某台自备节点」只剩两条路**：把这台的**完整名字**写进
-> `residential.primary`（`pinOnly` 默认 true，组内只剩它），规则/进程指向 `住宅出口`；
-> 或者接受规则指向组、由组决定出口。**规则落点不能直接写节点名**——构建自检会判
-> `悬空落点「🏠US-Noble」`（它只认策略组名与内置策略）。这也是住宅节点被排除在地区组之外后，
-> 手机上无法靠 `US` 组挑中它的原因。
+> **手机端没有 `listeners`，所以「固定走某台自备节点」有两条路**：
+> 1. **规则落点直接写节点名**（推荐，粒度到 App）：
+>    `appProxy.processes: { '🏠IP-US-AT&T': ['net.quetta.browser'] }` →
+>    `PROCESS-NAME,net.quetta.browser,🏠IP-US-AT&T`。内核接受节点名作规则落点（`mihomo -t` 实测通过），
+>    构建自检也会校验该节点确实注入到 `proxies`。
+> 2. 把这台的**完整名字**写进 `residential.primary`（`pinOnly` 默认 true，组内只剩它），
+>    规则/进程指向 `住宅出口` —— 但这会把 AI 也一起改到那台，一般只在「整台设备就一台家宽」时用。
+>
+> 之所以需要第 1 条：住宅节点被 `getFilterMatchedNodes` 排除在所有地区组之外（防自动择优烧流量），
+> 所以手机端靠 `US` 组永远选不中它。
 
 生成的文件**顶部自带构建元信息**，拿到任何一份 flclash 配置，看头部就知道它对应哪一版逻辑：
 

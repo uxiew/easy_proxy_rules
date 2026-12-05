@@ -105,7 +105,7 @@ Android 上是**三层**机制，别混：
 > | `PROCESS-PATH-REGEX,^/opt/homebrew/bin/agy` | `AI` | macOS（Antigravity CLI） |
 > | `PROCESS-PATH-REGEX,^/opt/homebrew/Caskroom/devin-cli/` | `AI` | macOS（Devin CLI，软链接解引用后的真实路径） |
 > | `com.transferwise.android` | `US` | Android（Wise 转账；App 自己做 DNS 解析，域名规则拦不住纯 IP 连接） |
-> | `com.twitter.android` / `com.squareup.cash` / `net.quetta.browser ` | `US` | Android（X / Cash App / Quetta 浏览器；末项原始值末尾带空格，精确进程名匹配不会命中，待确认） |
+> | `com.twitter.android` / `com.squareup.cash` / `net.quetta.browser` | `US` | Android（X / Cash App / Quetta 浏览器；Quetta 原值末尾多打了一个空格，已去掉） |
 >
 > - **桌面端用路径正则而不是进程名**：Claude / ChatGPT / Antigravity 都是 Electron，真正建连的常是 `Xxx Helper`（network service）子进程，进程名还会被 macOS 截到 16 字符，精确匹配必漏。
 > - **`claude` CLI 用路径正则而非精确路径**：Homebrew Cask 安装的 `/opt/homebrew/bin/claude` 是软链接，macOS 内核 `proc_pidpath` 拿到的是 `/opt/homebrew/Caskroom/claude-code@latest/<版本>/claude`，精确写 `/opt/homebrew/bin/claude` 会永远失配。用正则同时兜住软链接目标与直接安装路径，配合窄 TUN 为绕过 shell 守卫的调用兜底。

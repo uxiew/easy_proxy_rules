@@ -66,6 +66,12 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
   - 不存在的组名：`node build-flclash.js` 的「悬空落点」检查会拦住。
   - **带尾空格的组名**：曾因落点比对时统一 `trim` 而被漏过，现已补专门的进程规则空格检查，
     构建自检同样会拦下并提示检查映射键。桌面端用 `x-smart` 时没有构建自检，需自己核对。
+- **落点也可以直接写节点名**（不只是组名）：`processes: { '🏠IP-US-AT&T': ['net.quetta.browser'] }`
+  会生成 `PROCESS-NAME,net.quetta.browser,🏠IP-US-AT&T`。内核实测接受节点名作规则落点
+  （`mihomo -t` 通过），这是**把某个 App 钉死在某台自备住宅节点上**的唯一办法 ——
+  住宅节点被排除在所有地区组之外，靠 `US` 组选不中它；手机端又没有 `listeners` 可用。
+  构建自检仍然校验该节点确实存在于 `proxies`（名字拼错 / 凭据串解析失败会直接报
+  「悬空落点 ……（节点未注入？检查 residential.nodes）」）。
 - **删除可按身份或按值**：映射里写 `{ value: 'com.whatsapp', remove: true }` 或
   `{ remove: 'com.whatsapp' }` 都能摘掉默认项，两种写法等价。
 - **两种写法可混用**：`USER_CONFIG` 用旧数组、`x-smart` 用新映射时，两层依次叠加，
@@ -151,6 +157,7 @@ x-smart:
       - 'gw.nobleproxy.com:12345:npn0lycspa:你的密码'        # 冒号分隔串，按 http
       - 'socks5://user:pass@1.2.3.4:7012'                    # 协议://账号@地址:端口
       - 'https://user:pass@gate.example.com:443'             # = http + tls
+      - 'socks5:disp.example.com:8001:user:pass'             # 冒号串 + 协议前缀（见下）
       - '203.0.113.10:8080'                                  # 无认证
       - 'gw.nobleproxy.com:12345:user:pass#🏠US-Noble'        # # 后面是节点名
 ```
@@ -161,6 +168,7 @@ x-smart:
 | --- | --- |
 | `scheme://user:pass@host:port` | `scheme` 取 `http` / `https` / `socks5` / `socks5h`，`https` 自动加 `tls: true` |
 | `host:port:user:pass` | 按 `http` 处理（服务商后台最常见的导出格式） |
+| `scheme:host:port:user:pass` | 冒号串自带协议，`scheme` 同上一行；**必须写到 5 段以上**，否则首段会被当成主机名 |
 | `host:port:user` | 只有用户名 |
 | `host:port` | 无认证 |
 | `user:pass@host:port` | 省略协议，按 `http` |
@@ -174,7 +182,10 @@ x-smart:
   （`getFilterMatchedNodes` 把 `nodePattern` 并进 `exclude-filter`），
   所以它不会进 `AUTO` / `US` 组 —— 这是设计如此，防止住宅流量被自动择优选中按 GB 烧掉，
   也防止 `AUTO → 住宅 → AUTO` 的调用环。要让某个客户端固定走它，用 `appProxy.ports`
-  把端口直接指向节点名。
+  把端口直接指向节点名（桌面），或让规则落点直接写节点名（手机 / 无法设代理的 App，见下）。
+- **冒号串不带协议，默认 `http`**：服务商给的 SOCKS5 端口若照抄成 `host:port:user:pass`，
+  会被当 HTTP 用，表现是「TCP 连得上、一握手就 reset」或直接超时。加协议前缀写成
+  `socks5:host:port:user:pass`（5 段以上才认，`https:` 会同时带上 `tls`）。
 - **端口必须 1-65535**：`123123` 这种（后台示例串常见）会被拒绝并提示，不会静默生成坏节点。
 - **多于 4 段只提示不猜**：`host:port:user:pass:session` 这类带尾部标识的写法，第 5 段起
   会被并入密码并打一条提示 —— 含义因服务商而异，猜错了就是认证失败。需要精确控制就写对象。

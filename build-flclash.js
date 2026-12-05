@@ -413,6 +413,14 @@ function inspect(text, options) {
   const providers = config['rule-providers'] || {};
   const names = groups.map((group) => group.name);
   const nameSet = new Set(names);
+  // 规则落点也可以是**节点名**（内核实测支持：`PROCESS-NAME,net.quetta.browser,🏠US-Noble`
+  // 能过 `mihomo -t`）。这条能力用来把某个 App 钉死在某台自备住宅节点上 ——
+  // 住宅节点被 getFilterMatchedNodes 排除在所有地区组之外，靠组选不中它；
+  // 手机端又没有 listeners 可用，只剩「规则直接指向节点名」这一条路。
+  // 仍然校验存在性：节点没注入（名字拼错、凭据串解析失败）时，内核会拒载整份配置。
+  const proxySet = new Set(
+    (config.proxies || []).map((proxy) => proxy && proxy.name).filter(Boolean),
+  );
 
   if (rules.length < 40) problems.push(`规则只有 ${rules.length} 条，疑似规则集丢失`);
   if (!rules.length || !/^MATCH\s*,/.test(rules[rules.length - 1])) {
@@ -420,13 +428,18 @@ function inspect(text, options) {
   }
   if (new Set(names).size !== names.length) problems.push('存在重名策略组');
 
-  // 悬空引用：规则的落点必须在组名或内置策略里。
+  // 悬空引用：规则的落点必须在内置策略 / 组名 / 节点名里。
   // ⚠️ 不能 trim 落点再比对：内核按**逐字**匹配组名，`US `（带尾空格）不是 `US`，
   //    内核会报 proxy not found 并拒载整份配置。trim 会让这种拼写错误蒙混过关（实测漏过）。
   for (const rule of rules) {
     const policy = policyOf(rule);
-    if (!policy || (!BUILTIN_POLICIES.has(policy) && !nameSet.has(policy))) {
-      problems.push(`悬空落点「${policy}」：${rule}`);
+    const known =
+      !policy || BUILTIN_POLICIES.has(policy) || nameSet.has(policy) || proxySet.has(policy);
+    if (!known) {
+      // 落点像节点名（带 🏠 / IP-，或者组名里没有）时给出更具体的提示：
+      // 多半是该节点没被注入（凭据没写 / 解析失败），而不是拼错了组名。
+      const hint = /🏠|IP-/.test(policy || '') ? '（节点未注入？检查 residential.nodes）' : '';
+      problems.push(`悬空落点「${policy}」${hint}：${rule}`);
     }
   }
   // ⚠️ 上面的 policyOf 对落点做了 trim，能容忍规则里常见的 `, DIRECT` 写法；

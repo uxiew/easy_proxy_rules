@@ -176,13 +176,22 @@ const DEFAULT_CONFIG = {
         { value: '^/opt/homebrew/Caskroom/devin-cli/', type: 'path-regex' },
       ],
       US: [
+        // Cue（桌面 Electron）：bundle id 也是 ai.manus.agents，但内核只记录可执行文件
+        // 路径（proc_pidpath），网络请求由 Cue Helper 子进程发出，前缀匹配一并覆盖
+        // 主进程与 Helper(GPU/Renderer/Plugin)。
+        // ⚠️ 必须写 '\\\\.'（两个反斜杠）：单反斜杠在 JS 字符串里就是 `.`，正则的 `.`
+        //    会匹配任意字符（CueXapp 也算命中），而且与私有覆写里写的 '\\.' 身份不同，
+        //    会变成两条重复规则（实测过）。
+        { value: '^/Applications/Cue\\.app/', type: 'path-regex' },
         // Wise（原 TransferWise）：App 自己解析 DNS，域名规则拦不住纯 IP 连接，
         // 必须用进程名把它按住并固定走美国出口。
         'com.transferwise.android',
         // 以下三条是你此前新增的 US 进程配置，重构时我误判为测试残留删掉，现已原样恢复。
         'com.twitter.android',
         'com.squareup.cash',
-        'net.quetta.browser ',
+        // 原值末尾多了一个空格（`'net.quetta.browser '`）：PROCESS-NAME 按字面匹配
+        // 进程名，带空格永不命中。已去掉。
+        'net.quetta.browser',
         "ai.manus.agents",
       ],
       // ⚠️ 银行 App 不要往这里加 PROCESS-NAME → DIRECT：
@@ -1804,9 +1813,19 @@ function parseProxyNode(raw) {
       password = decodeAuth(auth.slice(c + 1));
     }
   } else if (!scheme && !body.startsWith('[')) {
-    // 冒号分隔串：host:port[:user[:pass]]
+    // 冒号分隔串：[:scheme:]host:port[:user[:pass]]
     // 只认第一段是 host、第二段是 port，其余当账号 —— 与后台导出格式一致。
     const parts = body.split(':');
+    // 协议前缀：`socks5:host:port:user:pass`（5 段以上，首段是已知协议名）。
+    // 服务商的冒号串本身不带协议，而冒号串默认按 http 处理 —— SOCKS5 端口写成 http
+    // 会「TCP 连得上、一握手就 reset」，所以给一条显式声明的路。
+    // 只认 5 段以上，避免把真叫 http 的主机误判成协议。
+    if (parts.length >= 5 && PROXY_SCHEMES[parts[0].toLowerCase()]) {
+      const hit = PROXY_SCHEMES[parts[0].toLowerCase()];
+      type = hit.type;
+      tls = !!hit.tls;
+      parts.shift();
+    }
     if (parts.length >= 3) {
       body = `${parts[0]}:${parts[1]}`;
       username = decodeAuth(parts[2] || '');
