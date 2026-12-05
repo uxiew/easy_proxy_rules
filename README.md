@@ -135,9 +135,18 @@ bun scripts/check-groups.ts --profile <订阅.yaml>   # 加订阅前自查：组
 bun scripts/pf-killswitch.ts render               # 代理崩溃断网兜底（见 fail-closed.md）
 ```
 
-修改后手机端需重新导入生成的 `flclash-private.js`；桌面端要**把新 `smart.js` 贴回覆写面板**
-（或用远程地址让它自动更新）**再**重载——只改仓库文件、不更新面板里那份脚本，新语法不会生效
-（踩过一次：新节点被旧脚本静默丢弃，端口在监听但一连就断，见 [known-issues §9](docs/known-issues.md)）。
+改完代码的标准流程（**少一步就等于没生效**，见 [known-issues §9](docs/known-issues.md)）：
+
+| # | 做什么 | 为什么 |
+| --- | --- | --- |
+| 1 | 改 `smart.js` / `ruleset/*.list` | 唯一可改的源码；`flclash.js` 是产物，别手改 |
+| 2 | `node build-flclash.js` | 构建期自检（组环 / 悬空落点 / 关键域名 / 地区顺序）+ 重新生成两份产物 |
+| 3 | **提交并 push 到 `main`** | 桌面端的覆写是 **remote 类型**，URL 指向 `raw.githubusercontent.com/.../main/smart.js`；`override/<hash>.js` 只是它的缓存。只改本地缓存，下次刷新远程覆写会**回退** |
+| 4 | 面板刷新「远程覆写」→ 重载 | 拉到最新的 `smart.js` 并重新生成 `config.yaml` |
+| 5 | 手机重新粘贴 `flclash-private.js` | 手机没有覆写链，产物必须手动更新 |
+
+第 3 步是最容易漏的：仓库改了、缓存没换，跑的还是旧逻辑——新配置会被旧脚本静默丢弃，
+症状是「端口在监听但一连就断」。第 1–2 步跑完还有 `pre-commit` 兜底（敏感值 + `flclash.js` 指纹同步）。
 
 **使用与维护须知**：
 

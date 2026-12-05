@@ -126,9 +126,15 @@ function normalizeCred(raw) {
 }
 
 function header(cfg, m) {
-  const defaultsComment = renderConfigComment(DEFAULTS);
   const resi = cfg.residential || {};
-  const nodes = (Array.isArray(resi.nodes) ? resi.nodes : []).filter((n) => n && n.name && n.server && n.port);
+  // 一行串（字符串项）也要算进来：只数对象会漏掉它们，导致「台数 / primary」显示错
+  const nodes = (Array.isArray(resi.nodes) ? resi.nodes : [])
+    .map((n) => {
+      if (typeof n !== 'string') return n;
+      const parsed = parseProxyNode(n);
+      return parsed.error ? null : parsed.node;
+    })
+    .filter((n) => n && n.name && n.server && n.port);
   const isPublic = !nodes.length || nodes.some((n) => n.server === PLACEHOLDER_NODE.server);
   const primary = nodes.filter((n) => n.name === resi.primary)[0] || nodes[0] || null;
   const credLine = !primary
@@ -137,10 +143,30 @@ function header(cfg, m) {
       ? `住宅节点    : ${primary.name}  ->  ${PLACEHOLDER_NODE.server}:${PLACEHOLDER_NODE.port}   (占位符，使用前请填真实凭据)`
       : `住宅节点    : ${primary.name}  ->  ${maskHost(primary.server)}:${primary.port}` +
         (nodes.length > 1 ? `   (+${nodes.length - 1} 台备用，只注入、不参与自动选择)` : '');
+  const stamp = `构建：${m.stamp}  |  smart.js sha256:${m.sha}  ${m.lines} 行  |  提交 ${m.commit}`;
 
-  const title = isPublic
-    ? 'FlClash 覆写脚本（占位符版 / 可提交仓库）'
-    : 'FlClash 覆写脚本（私有版 / 含真实凭据，勿提交勿分享）';
+  // 私有版：产物是「拿来就用」的，人在手机上翻这个文件很不方便。
+  // 之前头部挂了几十行说明 + 整份默认值注释，配置被埋在中间，改一行要滚很久。
+  // 这里只留「它是谁 / 哪一版 / 怎么装 / 别用全局模式」，详细说明都在仓库文档里。
+  if (!isPublic) {
+    return `/**
+ * FlClash 私有覆写（含真实凭据，勿提交勿分享）
+ * ${stamp}
+ * ${credLine.replace(/\s+/g, ' ').trim()}
+ * 由 build-flclash.js 生成；要改配置请改 flclash-credentials.json 后重新构建
+ * 安装：FlClash → 工具 → 覆写 → 新建 → 类型「脚本」→ 粘贴全文 → 对订阅启用 → 开 TUN
+ * ⚠️ 保持「规则模式」：全局模式的 GLOBAL 首位是 DIRECT，切过去等于关掉代理
+ */
+
+// ===== 配置（唯一可改处；键名与桌面端 x-smart 相同）=====
+const USER_CONFIG = ${JSON.stringify(cfg, null, 2)};
+// ===== 配置结束，以下是 smart.js 逻辑，不用改 =====
+
+`;
+  }
+
+  const defaultsComment = renderConfigComment(DEFAULTS);
+  const title = 'FlClash 覆写脚本（占位符版 / 可提交仓库）';
 
   return `/**
  * ${title}

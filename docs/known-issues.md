@@ -128,3 +128,21 @@ curl -s -x http://127.0.0.1:7867 --max-time 20 https://ipinfo.io/json
 修法：把当前 `smart.js` 覆盖到面板那份脚本，重启（或重载）Clash Party 让它重新生成配置。
 这次修完 `grep -c` 从 1 变 2，`7867` 出口为美国 Ashburn（Cox 家宽），`7865` 仍是东京，
 「住宅出口」成员没变（AI 不受影响）。
+
+### 9.1 更隐蔽的一层：那条覆写是 **remote 类型**
+
+面板里 `smart.js` 那条覆写的 `type: remote`，`url` 是
+`https://raw.githubusercontent.com/uxiew/easy_proxy_rules/main/smart.js`，
+`override/<hash>.js` 只是它的**本地缓存**（`override.yaml` 里能看到 `type: remote`）。
+
+所以：
+
+- 只改仓库文件 → 不生效（缓存还是旧的）；
+- 只改缓存 → 这次能用，但**下次刷新远程覆写就回退**到 GitHub 上的版本；
+- 真正的「上线」= **push 到 `main`** → 面板刷新远程覆写 → 重载。
+
+这也是为什么上面「修法」里覆盖缓存只能算救急。完整流程见
+[README「改完代码的标准流程」](../README.md#手机端构建与仓库维护)（5 步，第 3 步最容易漏）。
+
+如果哪天改成用本地文件覆写（`type: local`），这条就会退化成「只改缓存」的老问题 ——
+那时才需要手动把新 `smart.js` 贴回面板。

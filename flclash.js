@@ -3,9 +3,9 @@
  * ================================================================
  * 由 build-flclash.js 自动生成 —— 请勿手改，改 smart.js 后重新构建
  *
- * 构建时间    : 2026-12-05 18:46:25
- * 源文件      : smart.js  sha256:2c886d99ec1b  3141 行 / 156895 字节
- * 源码提交    : ca0edf7
+ * 构建时间    : 2026-12-05 19:00:37
+ * 源文件      : smart.js  sha256:26d3ed11ad77  3155 行 / 157938 字节
+ * 源码提交    : 84f3587
  * 构建命令    : node build-flclash.js
  * 住宅节点    : （未配置）AI 走 AI 组
  *
@@ -193,7 +193,8 @@ const USER_CONFIG = {
 //       ]
 //     },
 //     "othersGroup": "OT",
-//     "interval": 120
+//     "interval": 120,
+//     "maxDelay": 400
 //   },
 //   "webrtcGuard": {
 //     "enabled": false,
@@ -505,6 +506,14 @@ const DEFAULT_CONFIG = {
     },
     othersGroup: 'OT', // 只收没单列的国家，永远排最后；'' = 不留逃生口
     interval: 120,
+    // 「太慢就跳过这个国家」的阈值（毫秒，0 = 关闭）。
+    // fallback 只看成员活/死、不看延迟，所以一个 600ms 的日本节点照样会被选中，
+    // 页面就是一直转圈。这里把它翻成内核的 `timeout`（健康检查超时）：
+    // 经该国家组打一次 health-check，超过 maxDelay 就判死 → fallback 顺延到下一个国家。
+    // ⚠️ 这是「检查超时」不是「延迟上限」，含 TLS 握手；400 附近会抖，别设太小。
+    // ⚠️ 全员超时时内核会退回 proxies[0]（见 mihomo fallback.findAliveProxy），
+    //    也就是照样用第一个国家 —— 不会断网，只是阈值失效。
+    maxDelay: 400,
   },
 
   // ------------------------------------------------------------
@@ -1037,7 +1046,11 @@ function applyRegionPriority() {
     const base = smartGroups[name];
     const members = [...(order || []), cfg.othersGroup].filter((k) => k && smartGroups[k]);
     if (!members.length) continue;
-    console.log(`[地区优先] ${name} = fallback[ ${members.join(' → ')} ]（国家之间按顺序，国家内部挑最快）`);
+    const maxDelay = Number(cfg.maxDelay) > 0 ? Number(cfg.maxDelay) : 0;
+    console.log(
+      `[地区优先] ${name} = fallback[ ${members.join(' → ')} ]（国家之间按顺序，国家内部挑最快` +
+        `${maxDelay ? `，单国延迟 >${maxDelay}ms 跳过` : ''}）`,
+    );
 
     smartGroups[name] = {
       ...base,
@@ -1046,6 +1059,8 @@ function applyRegionPriority() {
       keepRefs: true,
       proxies: members,
       interval: cfg.interval || base.interval,
+      // 超阈值判定要新鲜数据：interval 太大会一直卡在「上次测得很快」的旧结论上
+      ...(maxDelay ? { timeout: maxDelay } : {}),
       // 【2026-11-10】关掉 lazy：groupBaseOption 里 lazy=true 表示「第一次被用到才测」，
       // fallback 在没有任何健康数据时不知道该选谁，只能按内部顺序猜；
       // 实测冷启动第一波请求会因此落到后面的地区（或直接失败等重测）。

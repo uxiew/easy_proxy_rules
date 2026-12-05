@@ -274,9 +274,36 @@ Electron 应用还有第二层：真正建连的是
 | `regionPriority.targets` | 对象 | `{AUTO:[…], AI:[…]}` | 组 → 地区顺序 |
 | `regionPriority.othersGroup` | 字符串 | `'OT'` | 「其它地区」兜底组，`''` = 不留 |
 | `regionPriority.interval` | 数字 | `120` | fallback 组检查间隔（秒） |
+| `regionPriority.maxDelay` | 数字 | `400` | **单国延迟超过它（毫秒）就顺延到下一个国家**；`0` = 关闭。靠内核的 `timeout`（健康检查超时）实现，见下 |
 | `webrtcGuard.enabled` | 布尔 | `false` | 拦 STUN 探测（开启后联动从 `fake-ip-filter` 移除 `+.stun.*`）；11 条规则内联进 `rules`，不依赖远程规则集，**会打断语音** |
 | `webrtcGuard.blockQuic` | 布尔 | `true` | 拦 UDP 443（QUIC 秒退 TCP 443），防无 UDP 住宅节点挂起与 QUIC 旁路，**不影响语音** |
 | `aiStaticToAI` | 字符串数组 | 4 条 | AI 静态资源 / 安装包走机场（不烧住宅） |
+
+#### 慢国家自动顺延（`maxDelay`）
+
+`AUTO` / `AI` 是 `fallback`：**只看成员活/死，不看延迟**。所以一个 600ms 的日本节点照样被选中，
+表现为「页面一直转圈」。`maxDelay` 把它翻成内核的 `timeout`（健康检查超时）：
+
+```yaml
+regionPriority:
+  maxDelay: 400   # 单国一次 health-check 超过 400ms 就判死 → fallback 顺延到下一个国家
+                  # 0 = 关闭（回到「只要活着就用」）
+```
+
+实测（两个本地桩代理，一个 900ms、一个 10ms，结构与线上一致：fallback → 地区 url-test 组）：
+
+| 配置 | AUTO 的 now |
+| --- | --- |
+| `timeout: 400` | **FAST**（900ms 的国家组被跳过） |
+| `timeout: 10000` | SLOW（第一个活着的，正是原来的行为） |
+
+三个要知道的边界：
+
+- 它量的是**一次 health-check 的耗时**（含 TLS 握手），不是纯 RTT；`400` 贴着正常日本节点的
+  抖动区，设得太小会来回跳。拿不准就把 `interval` 也调小一点（默认 120s），代价是探测更频繁。
+- 全员超时时内核退回 `proxies[0]`（`fallback.findAliveProxy` 的行为），也就是**照样用第一个国家**——
+  不会断网，只是阈值在这轮失效。
+- 顺延后的国家可能更快也可能更慢（顺序优先，不问延迟）；要「全局挑最快」就别用顺序模式。
 
 ### 顶层开关
 
