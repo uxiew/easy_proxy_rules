@@ -1,6 +1,31 @@
 #!/bin/sh
-# 提交前：扫描暂存区，命中真实出口地址 / 凭据 / 禁止路径则阻止提交
+# 提交前：
+#   1) 扫描暂存区，命中真实出口地址 / 凭据 / 禁止路径则阻止提交
+#   2) 改动 smart.js / build-flclash.js / ruleset/ 时，确认 flclash.js 已重新构建
 # 安装：git config core.hooksPath .githooks
 set -e
 ROOT=$(git rev-parse --show-toplevel)
-exec node "$ROOT/scripts/scan-sensitive.mjs" --staged
+
+node "$ROOT/scripts/scan-sensitive.mjs" --staged
+
+# 产物同步：只在本提交碰到源文件时才检查，避免无关提交被卡。
+# --experimental-strip-types 让 Node 22+ 直接跑 .ts，无需额外依赖。
+# ⚠️ 三个坑（都实测踩过，务必保留这段注释）：
+#   1) 不能用 2>/dev/null 屏蔽输出 —— 会把「漂移」的报错一起吞掉，提交被拦却看不到原因；
+#   2) set -e 下裸写 `OUT=$(cmd)`，cmd 失败会**直接退出脚本**，后面的打印一行都执行不到；
+#   3) 用 `|| true` 兜住第 2 点后 `$?` 变成 0（漂移被放行）；
+#      用 `if ! OUT=$(...)` 也不行 —— `!` 取反会让 then 分支里的 `$?` 恒为 0。
+#      正确写法是 `OUT=$(cmd) || status=$?`：`||` 让 set -e 不触发，而 $? 仍是 cmd 的真实退出码。
+status=0
+OUT=$(node --experimental-strip-types "$ROOT/scripts/check-artifact-sync.ts" --staged 2>&1) || status=$?
+if [ -n "$OUT" ]; then
+  printf '%s\n' "$OUT"
+fi
+if [ "$status" -eq 0 ]; then
+  :
+elif [ "$status" -eq 1 ]; then
+  exit 1
+else
+  # 2 及以上 = 脚本自身跑不起来（例如老版本 Node 不认识 --experimental-strip-types）
+  echo "· 跳过产物同步检查（检查脚本无法运行，退出码 $status）" >&2
+fi
