@@ -99,6 +99,9 @@ function renderConfigComment(obj) {
 }
 
 const DEFAULTS = require('./smart.js').DEFAULT_CONFIG || {};
+// 一行串解析与运行期共用同一个实现（见 smart.js 的 parseProxyNode），别在构建脚本里
+// 再抄一份 —— 抄件漂了就会出现「构建通过、运行期跳过节点」这种最难查的不一致。
+const parseProxyNode = require('./smart.js').parseProxyNode;
 
 // 凭据归一化：只认一种写法（config 段），旧的顶层 nodes / 单节点自动折进去并提示。
 // 归一化之后，两端的配置就是同一个对象：手机 = USER_CONFIG，桌面 = x-smart。
@@ -260,10 +263,52 @@ const MIN_ENTRIES = {
   'ruleset/auto-extra.list': 2, // 当前 3
   'ruleset/webrtc-guard.list': 10, // 当前 11
 };
-// 地区组白名单（smart.js 里带 filter 的那批固定 key）。
-// 用途：断言「AUTO 覆盖全部地区组」——只串 JP/SG/KR 而把其余丢进 OT 混选，
-// 出口国家就会在港/台/美/英之间漂移。加新地区组时必须同步这里和 smart.js 的 targets。
-const REGION_KEYS = ['JP', 'SG', 'KR', 'HK', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU'];
+// 地区组清单：断言「AUTO / AI 必须覆盖全部地区组」——只串 JP/SG/KR 而把其余丢进 OT
+// 混选，出口国家就会在港/台/美/英之间漂移。
+//
+// ⚠️ 不要在这里手抄一份地区 key 清单：加新地区组时两处漏改一处，断言就会拿旧名单
+//    去核对新的组结构，要么误报、要么静默放过真正的漂移。改由 smart.js 导出的
+//    REGION_GROUPS 派生。
+//
+// 覆盖检查用 declared（独立于 targets 声明），顺序检查用 targets[组名]（配置里的期望
+// 顺序）——两者必须分开：declared 取自 smartGroups 的定义顺序，和 targets 里写的国家
+// 顺序本来就不一样，混用会让顺序断言恒假；而只用 targets 又会让「有人把地区从
+// targets 里删了」这种漂移查不出来。
+const REGION_INFO = require('./smart.js').REGION_GROUPS || {};
+const DECLARED_REGIONS = Object.keys(REGION_INFO.declared || {});
+const CANONICAL_ORDER = Array.isArray(REGION_INFO.order) ? REGION_INFO.order : [];
+const OTHERS_GROUP = REGION_INFO.othersGroup || '';
+if (!DECLARED_REGIONS.length) {
+  console.error(
+    '✗ smart.js 没有导出 REGION_GROUPS.declared（或地区组为空），无法派生地区清单 —— ' +
+      '请确认 smart.js 的 module.exports 仍然带 REGION_GROUPS',
+  );
+  process.exit(1);
+}
+if (!CANONICAL_ORDER.length) {
+  console.error(
+    '✗ smart.js 没有导出 REGION_GROUPS.order（规范国家顺序），顺序断言无法执行 —— ' +
+      '请在 smart.js 的 REGION_GROUPS 里补上 order',
+  );
+  process.exit(1);
+}
+// order 必须覆盖全部声明的地区组，否则「漏覆盖」这条断言会漏人
+const UNDECLARED_IN_ORDER = CANONICAL_ORDER.filter((k) => !DECLARED_REGIONS.includes(k));
+const NOT_IN_ORDER = DECLARED_REGIONS.filter((k) => !CANONICAL_ORDER.includes(k));
+if (UNDECLARED_IN_ORDER.length) {
+  console.error(
+    `✗ REGION_GROUPS.order 里的 ${UNDECLARED_IN_ORDER.join(', ')} 不是声明的地区组 ` +
+      '（smartGroups 里没有，或没有 filter）',
+  );
+  process.exit(1);
+}
+if (NOT_IN_ORDER.length) {
+  console.error(
+    `✗ 地区组 ${NOT_IN_ORDER.join(', ')} 不在 REGION_GROUPS.order 里 —— ` +
+      '新加地区组必须同步写进 order，否则顺序断言查不出它被漏掉',
+  );
+  process.exit(1);
+}
 
 function readList(file) {
   const full = path.join(ROOT, file);
@@ -353,6 +398,15 @@ function inspect(text, options) {
   } catch (error) {
     return [`main() 执行失败：${error.message}`];
   }
+  // 本次实际生效的地区配置（含 USER_CONFIG 覆盖）。默认路径仍用独立的
+  // REGION_GROUPS.order 断言；用户主动覆盖时改用其生效值，避免把合法收窄误报成漂移。
+  const runtimeRegion =
+    typeof main.getRegionRuntime === 'function'
+      ? main.getRegionRuntime()
+      : { enabled: true, targets: {}, othersGroup: OTHERS_GROUP };
+  const regionOverridden =
+    JSON.stringify(runtimeRegion.targets) !== JSON.stringify(REGION_INFO.targets || {}) ||
+    runtimeRegion.othersGroup !== OTHERS_GROUP;
 
   const rules = (config.rules || []).map(String);
   const groups = config['proxy-groups'] || [];
@@ -366,11 +420,34 @@ function inspect(text, options) {
   }
   if (new Set(names).size !== names.length) problems.push('存在重名策略组');
 
-  // 悬空引用：规则的落点必须在组名或内置策略里
+  // 悬空引用：规则的落点必须在组名或内置策略里。
+  // ⚠️ 不能 trim 落点再比对：内核按**逐字**匹配组名，`US `（带尾空格）不是 `US`，
+  //    内核会报 proxy not found 并拒载整份配置。trim 会让这种拼写错误蒙混过关（实测漏过）。
   for (const rule of rules) {
     const policy = policyOf(rule);
     if (!policy || (!BUILTIN_POLICIES.has(policy) && !nameSet.has(policy))) {
       problems.push(`悬空落点「${policy}」：${rule}`);
+    }
+  }
+  // ⚠️ 上面的 policyOf 对落点做了 trim，能容忍规则里常见的 `, DIRECT` 写法；
+  //    但这会让「进程规则的落点本身带尾空格」蒙混过关（例如 appProxy.processes
+  //    的映射键写成 `US `，生成 `PROCESS-NAME,xxx,US `，内核按字面找不到 `US ` 而拒载）。
+  //    这里单独查一遍：落点 trim 后合法、但原字面带空格的，必须报错。
+  for (const rule of rules) {
+    const parts = String(rule).split(',');
+    const policyRaw = parts[parts.length - 1];
+    const policyTrim = policyRaw.trim();
+    if (policyRaw !== policyTrim && /^PROCESS-/.test(rule)) {
+      problems.push(
+        `进程规则落点含首尾空格「${policyRaw}」：内核按字面匹配组名，` +
+          '请检查 appProxy.processes 里映射键是否多写了空格',
+      );
+    }
+  }
+  // 策略组名本身带空格同样拦下（内核按字面匹配，极易漏判）。
+  for (const name of names) {
+    if (name !== name.trim()) {
+      problems.push(`策略组名含首尾空格「${name}」：内核按字面匹配组名，请勿在名称里留空格`);
     }
   }
   // RULE-SET 引用的 provider 必须存在（FlClash 会补齐订阅的，但自身引用的必须有）
@@ -437,16 +514,32 @@ function inspect(text, options) {
       continue;
     }
     const members = group.proxies || [];
-    const missing = REGION_KEYS.filter((k) => nameSet.has(k) && !members.includes(k));
+    // 覆盖与顺序的期望来源分两种情况：
+    //   1) 默认配置（无 x-smart/USER_CONFIG 覆盖）：用 smart.js 独立声明的
+    //      declared / order 查漏与查乱，才能发现「有人把地区从 targets 删了」这类漂移。
+    //   2) 用户主动覆盖：用本次生效的 targets 作期望。此时「少几个地区」是用户的选择
+    //      （例如只要 JP/US 保账号地域稳定），拿默认 order 去比对会误报。
+    const effectiveOrder = regionOverridden ? (runtimeRegion.targets[name] || []) : CANONICAL_ORDER;
+    const coverageKeys = regionOverridden ? effectiveOrder : DECLARED_REGIONS;
+    const missing = coverageKeys.filter((k) => nameSet.has(k) && !members.includes(k));
     if (missing.length) problems.push(`${name} 未覆盖地区组：${missing.join(', ')}（出口会在国家之间漂移）`);
-    const present = REGION_KEYS.filter((k) => nameSet.has(k));
-    const ordered = members.filter((m) => present.includes(m));
-    if (ordered.join(',') !== present.join(',')) {
-      problems.push(`${name} 的地区成员顺序与 REGION_KEYS 不一致：${ordered.join(' → ')}`);
+    // ⚠️ 默认路径不能拿 group.proxies 或 targets 当期望值：那样断言恒不报错，
+    //    顺序被改乱也查不出来（实测漏拦过）。
+    const expectOrder = effectiveOrder.filter((k) => nameSet.has(k));
+    const ordered = members.filter((m) => expectOrder.includes(m));
+    if (expectOrder.length && ordered.join(',') !== expectOrder.join(',')) {
+      problems.push(
+        `${name} 的地区成员顺序应为 ${expectOrder.join(' → ')}，实际是 ${ordered.join(' → ')}`,
+      );
     }
     if (members.includes(name)) problems.push(`${name} 的成员里含自身`);
-    const ot = members.indexOf('OT');
-    if (ot >= 0 && ot !== members.length - 1) problems.push(`${name} 里的 OT 不在最后一位（会抢占地区组）`);
+    const effectiveOthers = regionOverridden ? runtimeRegion.othersGroup : OTHERS_GROUP;
+    if (effectiveOthers) {
+      const ot = members.indexOf(effectiveOthers);
+      if (ot >= 0 && ot !== members.length - 1) {
+        problems.push(`${name} 里的 ${effectiveOthers} 不在最后一位（会抢占地区组）`);
+      }
+    }
   }
 
   // 规则集条目数下限（静态）
@@ -533,13 +626,28 @@ if (fs.existsSync(credPath) && !process.argv.includes('--public')) {
   }
   const resi = cfg.residential || {};
   const all = Array.isArray(resi.nodes) ? resi.nodes : [];
-  const nodes = all.filter((n) => n && n.name && n.server && n.port);
+  // 每项可以是对象，也可以是服务商给的一行串（与桌面端 x-smart.residential.nodes 同源，
+  // 解析逻辑共用 smart.js 的 parseProxyNode —— 两处各写一份迟早漂）。
+  const nodes = [];
+  const broken = [];
+  for (const n of all) {
+    if (typeof n === 'string') {
+      const parsed = parseProxyNode(n);
+      if (parsed.error) broken.push(`「${n}」：${parsed.error}`);
+      else nodes.push(parsed.node);
+      continue;
+    }
+    if (n && n.name && n.server && n.port) nodes.push(n);
+    else broken.push(`${JSON.stringify(n)}：缺 name / server / port`);
+  }
   if (!nodes.length) {
-    console.error('✗ flclash-credentials.json 里没有可用住宅节点（需要 name / server / port）');
+    console.error('✗ flclash-credentials.json 里没有可用住宅节点（需要 name / server / port，或一行串）');
+    if (broken.length) for (const b of broken) console.error(`  - ${b}`);
     process.exit(1);
   }
-  if (nodes.length !== all.length) {
-    console.error('✗ residential.nodes 里有节点缺 name / server / port（每一项都要齐全）');
+  if (broken.length) {
+    console.error('✗ residential.nodes 里有节点解析不了：');
+    for (const b of broken) console.error(`  - ${b}`);
     process.exit(1);
   }
   for (const n of nodes) {

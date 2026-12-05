@@ -87,8 +87,12 @@ const DEFAULT_CONFIG = {
     group: '住宅出口', // 组名，规则引用它；别在覆写 YAML 里重复定义同名组
     // 住宅节点凭据，两端同一个位置：手机必填（没有覆写链），桌面也可以用
     // （等价于手里那份 +proxies，但 dialer-proxy 由脚本自动补）。
-    // 每项：{ name, type, server, port, username, password }，name 要能命中 nodePattern
-    // （带 🏠 / IP- / 住宅 之类），其余字段原样透传给内核（tls / sni / udp 都能写）。
+    // 每项可以写对象：{ name, type, server, port, username, password }，
+    // name 要能命中 nodePattern（带 🏠 / IP- / 住宅 之类），其余字段原样透传给内核
+    // （tls / sni / udp 都能写）。
+    // 也可以直接贴服务商给的一行串：'socks5://u:p@host:port'、
+    // 'gw.nobleproxy.com:12345:user:pass#🏠US-Noble' —— 由 parseProxyNode() 解析成对象，
+    // 支持的形式与取名规则见该函数上方注释。
     nodes: [],
     // 锁哪一台：只写节点名。完整匹配优先，没命中再按 includes（须恰好命中 1 台）。
     // 留空 = 不锁（全部住宅节点都进组，默认选第一台）；写了 nodes 时留空 = 锁第一台。
@@ -149,22 +153,44 @@ const DEFAULT_CONFIG = {
     // ⚠️ 名字写错不会报错，只会永不命中。Android 上进程名就是包名；
     //    macOS 上进程名是可执行文件名（Cue / Cue Helper），**不是** bundle id，
     //    所以 ai.manus.agents 这种 bundle id 只能配一条 path-regex 才在桌面生效。
-    processes: [
-      { value: 'com.whatsapp', proxy: '住宅出口' },
-      { value: 'com.talkatone.android', proxy: '住宅出口' },
-      { value: 'com.openai.chatgpt', proxy: '住宅出口' },
-      { value: 'com.anthropic.claude', proxy: '住宅出口' },
-      // 桌面端 Electron：真正建连的是 Helper 子进程，用路径正则匹配整个 .app
-      { value: '^/Applications/Claude\\.app/', type: 'path-regex', proxy: '住宅出口' },
-      // Homebrew Cask 的 /opt/homebrew/bin/claude 是软链接，内核 proc_pidpath 拿到的是解引用后的 Caskroom/<ver>/claude
-      { value: '^/opt/homebrew/(bin/claude$|Caskroom/claude-code)', type: 'path-regex', proxy: '住宅出口' },
-      { value: '^/Applications/ChatGPT\\.app/', type: 'path-regex', proxy: '住宅出口' },
-      { value: '^/Applications/Antigravity\\.app/', type: 'path-regex', proxy: 'AI' },
-      // devin 的 bin 入口是软链接，内核 proc_pidpath 拿到的是解引用后的 Caskroom 路径，
-      // 不能用 ^/opt/homebrew/bin/devin 匹配（与上面 claude 同一机制）。
-      { value: '^/opt/homebrew/bin/agy', type: 'path-regex', proxy: 'AI' },
-      { value: '^/opt/homebrew/Caskroom/devin-cli/', type: 'path-regex', proxy: 'AI' },
-    ],
+    // ✅ 按「出口组 → 进程列表」映射，proxy 只写一次；不再每条重复一个 proxy 字段。
+    // 列表项可以是包名 / 进程名字符串，或 { value, type? } 对象（type 见下方注释）。
+    // 组内顺序即规则注入顺序；跨组顺序按这里书写的组顺序拼接。
+    processes: {
+      '住宅出口': [
+        'com.whatsapp',
+        'com.talkatone.android',
+        'com.openai.chatgpt',
+        'com.anthropic.claude',
+        // 桌面端 Electron：真正建连的是 Helper 子进程，用路径正则匹配整个 .app
+        { value: '^/Applications/Claude\\.app/', type: 'path-regex' },
+        // Homebrew Cask 的 /opt/homebrew/bin/claude 是软链接，内核 proc_pidpath 拿到的是解引用后的 Caskroom/<ver>/claude
+        { value: '^/opt/homebrew/(bin/claude$|Caskroom/claude-code)', type: 'path-regex' },
+        { value: '^/Applications/ChatGPT\\.app/', type: 'path-regex' },
+      ],
+      AI: [
+        { value: '^/Applications/Antigravity\\.app/', type: 'path-regex' },
+        // devin 的 bin 入口是软链接，内核 proc_pidpath 拿到的是解引用后的 Caskroom 路径，
+        // 不能用 ^/opt/homebrew/bin/devin 匹配（与上面 claude 同一机制）。
+        { value: '^/opt/homebrew/bin/agy', type: 'path-regex' },
+        { value: '^/opt/homebrew/Caskroom/devin-cli/', type: 'path-regex' },
+      ],
+      US: [
+        // Wise（原 TransferWise）：App 自己解析 DNS，域名规则拦不住纯 IP 连接，
+        // 必须用进程名把它按住并固定走美国出口。
+        'com.transferwise.android',
+        // 以下三条是你此前新增的 US 进程配置，重构时我误判为测试残留删掉，现已原样恢复。
+        'com.twitter.android',
+        'com.squareup.cash',
+        'net.quetta.browser ',
+        "ai.manus.agents",
+      ],
+      // ⚠️ 银行 App 不要往这里加 PROCESS-NAME → DIRECT：
+      // 银行风控检测的是「有没有 VPN」（TRANSPORT_VPN），发生在流量进内核之前，
+      // 进程规则只决定「已进内核的流量走哪个出口」，管不到检测本身。
+      // 正确做法：FlClash → 设置 → 应用，把银行 App 移出 VPN 白名单，
+      // 让它直接走物理网络。详见 docs/traffic-entry.md「应用级分流」。
+    },
   },
 
   // ------------------------------------------------------------
@@ -256,7 +282,7 @@ const DEFAULT_CONFIG = {
 // ------------------------------------------------------------
 // 你的覆盖项：只写要改的键
 //   对象：逐字段合并（写 upstream.inject 不会把 group 抹掉）
-//   数组：追加 + 按身份去重覆盖（写一条 processes 不会顶掉默认 10 条）
+//   数组：追加 + 按身份去重覆盖（写一条 processes 不会顶掉默认 14 条）
 //   删默认项：{ value: 'xxx', remove: true }；只要自己的：{ mode: 'replace', items: [...] }
 // ------------------------------------------------------------
 //   const USER_CONFIG = {
@@ -285,7 +311,9 @@ function setMode(v) {
 // 覆盖由 applyUserConfig() 就地合并进来。
 // ------------------------------------------------------------
 let RESIDENTIAL = DEFAULT_CONFIG.residential;
-let APP_PROXY = DEFAULT_CONFIG.appProxy;
+let APP_PROXY = Object.assign({}, DEFAULT_CONFIG.appProxy, {
+  processes: normalizeProcesses(DEFAULT_CONFIG.appProxy.processes),
+});
 let TRAFFIC = DEFAULT_CONFIG.traffic;
 let AI_STATIC_TO_AI = DEFAULT_CONFIG.aiStaticToAI;
 let NARROW_TUN = DEFAULT_CONFIG.narrowTun;
@@ -430,7 +458,11 @@ const residentialPolicy = () => (isResidentialOn() ? RESIDENTIAL.group : 'AI');
 function hasResidentialNode(proxies) {
   if (
     Array.isArray(RESIDENTIAL.nodes) &&
-    RESIDENTIAL.nodes.some((n) => n && n.name && n.server && n.port)
+    RESIDENTIAL.nodes.some((n) => {
+      // 字符串写法也要算进来，否则 enabled: 'auto' 会把「只写了一行串」判成没有家宽
+      if (typeof n === 'string') return !parseProxyNode(n).error;
+      return n && n.name && n.server && n.port;
+    })
   ) {
     return true;
   }
@@ -678,10 +710,56 @@ const smartGroups = {
   },
 };
 
+// ---------- 地区组元数据（构建自检的唯一来源，别再在别处手抄一份） ----------
+// 必须取快照放在 applyRegionPriority() **之前** —— 它会把 AUTO 的 filter 置空、
+// 并新建一个 filter 为 '.*' 的 OT 组，两者都不该被当成地区组。
+//
+// 为什么要单独声明一份 ORDER，而不是让构建自检直接读 regionPriority.targets：
+//   targets 是「可被 x-smart 覆盖的运行配置」，拿它当期望值会让断言变成自证循环 ——
+//   有人把地区顺序改乱时，期望值跟着改乱，断言恒不报错（实测漏拦）。
+//   ORDER 是独立的规范顺序，**故意**与 targets 分开：想调顺序就得同时改 ORDER，
+//   改动因此变成显式动作，而不是顺手改坏配置却没人发现。
+//   只在 DEFAULT_CONFIG 层面要求一致；用户用 x-smart 覆盖 targets 不受构建期约束。
+//
+// declared 的判定标准是「smartGroups 里带 filter、且自身不是 targets 的键」。
+// ⚠️ 也不要改成「所有带 filter 的组都算地区组」：OT 是运行期新建的（filter '.*'），
+//    它是兜底组而不是地区档位，按那条标准会把自己当成漏覆盖的地区。
+//    NSFW 虽然是 fallback，但成员写死 JP/TW/KR/US/DE 且没有 filter，不会被误收。
+const REGION_GROUPS = (function () {
+  const rp = DEFAULT_CONFIG.regionPriority || {};
+  const targets = rp.targets || {};
+  const targetNames = new Set(Object.keys(targets));
+  const declared = {};
+  for (const [key, group] of Object.entries(smartGroups)) {
+    if (targetNames.has(key)) continue; // AUTO / AI 自身是「被改造的目标」，不是地区档位
+    if (group && typeof group.filter === 'string') declared[key] = { filter: group.filter };
+  }
+  return {
+    declared,
+    // 规范国家顺序（越靠前越优先）。必须覆盖 declared 里的每一个地区组。
+    order: ['JP', 'SG', 'KR', 'HK', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU'],
+    targets,
+    othersGroup: rp.othersGroup || '',
+  };
+})();
+
+// 原始 smartGroups 快照：applyRegionPriority() 会就地改写 AUTO / AI 并新建 OT，
+// 所以每次 main() 都得先从这里还原，才能按**本次合并后的**配置重新应用。
+// 没有这份快照时，x-smart.regionPriority 的覆盖会被模块加载时那次改写吃掉（实测全无效）。
+const SMART_GROUPS_BASE = JSON.parse(JSON.stringify(smartGroups));
+
 // ---------- 地区优先：把 AUTO / AI 改造成「国家顺序 fallback + 国内取最快」 ----------
-// 放在 smartGroups 定义之后、main() 之前，靠改写 smartGroups 生效，
-// 这样 main() 里的 expandGroup / activeGroups 不用改动就能识别新结构。
-(function applyRegionPriority() {
+// 靠改写 smartGroups 生效，这样 main() 里的 expandGroup / activeGroups 不用改动就能识别新结构。
+// ⚠️ 改成可重入函数（原来是模块加载时的 IIFE）：
+//    配置合并发生在 main() → applyUserConfig()，比模块加载晚；IIFE 读到的永远是默认值，
+//    用户写的 x-smart.regionPriority 因此全部无效。现在在 applyUserConfig() 之后调用本函数。
+function applyRegionPriority() {
+  // 每次都从原始定义重建，避免上一轮的 fallback / OT 残留影响本轮
+  for (const key of Object.keys(smartGroups)) delete smartGroups[key];
+  for (const [key, group] of Object.entries(SMART_GROUPS_BASE)) {
+    smartGroups[key] = JSON.parse(JSON.stringify(group));
+  }
+
   const cfg = REGION_PRIORITY;
   if (!cfg || !cfg.enabled) return;
 
@@ -733,7 +811,10 @@ const smartGroups = {
       'exclude-filter': undefined,
     };
   }
-})();
+}
+
+// ⚠️ 不要在模块加载时调用 applyRegionPriority()：那时还没合并用户配置。
+// 唯一调用点在 main() → applyUserConfig() 之后，见下方 main() 入口。
 
 // ===========================
 
@@ -1301,8 +1382,30 @@ function sameKind(cur, v) {
   return typeof v === typeof cur;
 }
 
+// ---------------- processes：按组映射 → 内部扁平数组 ----------------
+// 对外（DEFAULT_CONFIG / x-smart / USER_CONFIG）是「出口组 → 进程列表」：
+//   processes: { 'US': ['com.foo'], '住宅出口': [{ value: '^/...', type: 'path-regex' }] }
+// proxy 只写一次，避免同一组成员重复写同一个 proxy、漏改一处就悄悄走错出口。
+// 内部仍用扁平数组（每项带 proxy），规则生成与数组补丁逻辑都不用改。
+// 旧写法（扁平数组，每项自带 proxy）继续接受，避免存量 x-smart 覆写失效。
+function normalizeProcesses(src) {
+  const out = [];
+  if (!src) return out;
+  if (Array.isArray(src)) return src; // 旧写法原样交给下面的数组补丁
+  // 这里不能用 isPlainObject：它是后面才初始化的 const，模块加载期调用会踩 TDZ
+  if (typeof src !== 'object') return out;
+  for (const [proxy, list] of Object.entries(src)) {
+    if (!proxy || !Array.isArray(list)) continue;
+    for (const item of list) {
+      if (typeof item === 'string') out.push({ value: item, proxy });
+      else if (item && typeof item === 'object' && !Array.isArray(item)) out.push({ ...item, proxy });
+    }
+  }
+  return out;
+}
+
 // ---------------- 数组补丁：追加 + 同名覆盖（而不是整体替换） ----------------
-// 原来的语义是「数组整体替换」：只想加一条 appProxy.processes，也得把 10 条默认规则
+// 原来的语义是「数组整体替换」：只想加一条 appProxy.processes，也得把全部默认规则
 // 原样抄一份；抄件一多，默认值以后升级两边就漂了（踩过）。现在对齐 JS 的数组追加直觉：
 //   · 默认值在前，补丁里的项依次并进去；
 //   · 身份相同的项不重复，原位覆盖 —— 想改默认项的 proxy，把它重写一遍就行；
@@ -1313,6 +1416,9 @@ function sameKind(cur, v) {
 // ports 只认 name（换端口 = 改同一条），regionPriority 的 ['JP','US'] 这类就是纯字符串。
 // 哪些数组的条目必须有某些字段：漏了会生成 `PROCESS-NAME,xxx,undefined` 这种内核拒载的规则，
 // 与其让它在内核日志里炸，不如在这里挡下来并说清楚缺什么。
+// 允许「字符串 + 对象」混写的数组（默认值是空数组，推断不出元素类型）：
+// residential.nodes 支持服务商给的一行串，见 parseProxyNode()。
+const MIXED_ITEM_ARRAYS = new Set(['residential.nodes']);
 const ARRAY_REQUIRED = {
   'appProxy.processes': ['value', 'proxy'],
   'appProxy.ports': ['name', 'port', 'proxy'],
@@ -1362,6 +1468,9 @@ function applyArrayPatch(here, arr, patch, sink) {
 
   // 默认值的元素类型决定补丁能写什么：字符串数组只收字符串（+ remove 指令）
   const strArr = arr.length > 0 && arr.every((x) => typeof x === 'string');
+  // 例外：residential.nodes 允许「一行串」与对象混写（见 parseProxyNode），
+  // 默认值是空数组，没法靠元素类型推断，只能按路径登记。
+  const mixedItems = MIXED_ITEM_ARRAYS.has(here);
   const removes = new Set();
   const adds = [];
   for (const it of items) {
@@ -1376,7 +1485,7 @@ function applyArrayPatch(here, arr, patch, sink) {
       );
       return;
     }
-    if (!strArr && !isPlainObject(it)) {
+    if (!strArr && !isPlainObject(it) && !(mixedItems && typeof it === 'string')) {
       sink.bad.push(`${here} 的每一项都需要对象，收到${describeValue(it)}`);
       return;
     }
@@ -1445,6 +1554,20 @@ function applyConfigFields(path, target, patch, sink) {
       continue;
     }
     const cur = target[k];
+    // processes 是唯一「对外按组映射、内部扁平数组」的键：必须在进入通用
+    // 合并前归一化，否则映射对象会被当成普通对象逐字段塞进数组补丁而失效。
+    if (here === 'appProxy.processes') {
+      // { mode:'replace', items: [...] } 是数组补丁自己的包装，必须先识别，
+      // 否则 items 会被 normalizeProcesses 当成「出口组名」，生成 proxy='items'。
+      let patchV = v;
+      if (isPlainObject(v) && Object.prototype.hasOwnProperty.call(v, 'items')) {
+        patchV = { ...v, items: normalizeProcesses(v.items) };
+      } else if (!Array.isArray(v)) {
+        patchV = normalizeProcesses(v);
+      }
+      applyArrayPatch(here, cur, patchV, sink);
+      continue;
+    }
     if (isPlainObject(cur) && isPlainObject(v)) {
       applyConfigFields(here, cur, v, sink);
       continue;
@@ -1544,6 +1667,10 @@ function resetConfigTargets() {
       for (const f of Object.keys(copy)) live[f] = copy[f];
     }
   }
+  // appProxy.processes 的默认快照是「按组映射」，而运行期内部用扁平数组，
+  // 重置后必须重新归一化，否则第二次 main() 会把映射对象当数组用。
+  APP_PROXY.processes = normalizeProcesses(APP_PROXY.processes);
+
   KEEP_SUB_GROUPS = DEFAULT_SNAPSHOT.keepSubGroups;
   MODE_GUARD = DEFAULT_SNAPSHOT.modeGuard;
   setMode(DEFAULT_SNAPSHOT.mode);
@@ -1581,10 +1708,188 @@ function applyUserConfig(config) {
 // 时，要把它们的 dialer-proxy 一并摘掉 —— 否则订阅节点降成了直连、自备节点还挂在一个
 // 只剩 REJECT 兜底的组上，同类节点两种行为（踩过的真实不一致）。
 let INJECTED_RESI_NODES = [];
+
+// ===== 住宅节点：一行串 → 节点对象 =====
+// 服务商后台给的多半是「一行串」，直接粘进 residential.nodes 就能用，不必手拆字段。
+// 支持这几种（都是静态 IP 代理的常见导出格式）：
+//   http://user:pass@host:port          https://user:pass@host:port   （= http + tls）
+//   socks5://user:pass@host:port        socks5h://host:port            （DNS 交给代理解析）
+//   host:port:user:pass                 服务商后台的冒号分隔串，按 http 处理
+//   host:port:user                      只有用户名（部分服务商只发账号）
+//   host:port                           无认证
+//   user:pass@host:port                 省略协议，按 http
+// 任何写法末尾都能用 `#节点名` 指定名字：
+//   gw.nobleproxy.com:12345:user:pass#🏠US-Noble
+//
+// ⚠️ 名字决定它进哪个组，不是装饰：
+//   · 含 🏠 / IP- / 住宅 / 静态 才会被收进「住宅出口」（nodePattern）
+//   · 含 US / 美 / 🇺🇸 才会被 US 组的 filter 收进去
+//   不给名字时自动起 `🏠IP-<host>`，保证至少能进住宅组。
+// ⚠️ 只处理「一个地址 + 账号密码」的 HTTP/SOCKS5。ss / vmess / trojan 这类要额外参数，
+//    属于订阅的领域，写进来会直接报错而不是猜。
+const PROXY_SCHEMES = {
+  http: { type: 'http' },
+  https: { type: 'http', tls: true },
+  socks: { type: 'socks5' },
+  socks5: { type: 'socks5' },
+  socks5h: { type: 'socks5' },
+};
+
+// host:port 拆分，兼容 [::1]:8080
+function splitHostPort(hostPort) {
+  const s = String(hostPort).trim();
+  if (s.startsWith('[')) {
+    const close = s.indexOf(']');
+    if (close > 0) {
+      return { host: s.slice(0, close + 1), port: s.slice(close + 1).replace(/^:/, '') };
+    }
+  }
+  const i = s.lastIndexOf(':');
+  if (i <= 0) return { host: s, port: '' };
+  return { host: s.slice(0, i), port: s.slice(i + 1) };
+}
+
+function decodeAuth(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text; // 不是合法百分号编码就按原样用，别把凭据改坏
+  }
+}
+
+// 返回 { node } 或 { error }；不打印，由调用方决定怎么说
+function parseProxyNode(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return { error: '空字符串' };
+
+  let body = text;
+  let name = '';
+  const hash = body.lastIndexOf('#');
+  if (hash >= 0) {
+    name = body.slice(hash + 1).trim();
+    body = body.slice(0, hash).trim();
+  }
+
+  let scheme = '';
+  let type = 'http';
+  let tls = false;
+  const m = body.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([\s\S]*)$/);
+  if (m) {
+    scheme = m[1].toLowerCase();
+    body = m[2];
+    const hit = PROXY_SCHEMES[scheme];
+    if (!hit) {
+      return {
+        error:
+          `不支持的协议 ${scheme}://（只支持 http / https / socks5 / socks5h；` +
+          'ss、vmess、trojan 之类请按对象写法填完整字段）',
+      };
+    }
+    type = hit.type;
+    tls = !!hit.tls;
+  }
+
+  let username = '';
+  let password = '';
+  let note = '';
+  const at = body.lastIndexOf('@');
+  if (at >= 0) {
+    const auth = body.slice(0, at);
+    body = body.slice(at + 1);
+    const c = auth.indexOf(':');
+    if (c < 0) {
+      username = decodeAuth(auth);
+    } else {
+      username = decodeAuth(auth.slice(0, c));
+      password = decodeAuth(auth.slice(c + 1));
+    }
+  } else if (!scheme && !body.startsWith('[')) {
+    // 冒号分隔串：host:port[:user[:pass]]
+    // 只认第一段是 host、第二段是 port，其余当账号 —— 与后台导出格式一致。
+    const parts = body.split(':');
+    if (parts.length >= 3) {
+      body = `${parts[0]}:${parts[1]}`;
+      username = decodeAuth(parts[2] || '');
+      password = decodeAuth(parts.slice(3).join(':'));
+      if (parts.length > 4) {
+        // 有的服务商在末尾追加 session / 地区标识。这里不猜它的含义，
+        // 只提示「已被并入密码」——猜错了就是认证失败，还很难查。
+        note = `第 5 段起被并入密码（${parts.slice(4).join(':')}）`;
+      }
+    }
+  }
+
+  // URI 有时带结尾斜杠或路径（http://u:p@h:8080/），路径对代理无用，先切掉
+  const slash = body.indexOf('/');
+  if (slash >= 0) body = body.slice(0, slash);
+  const { host, port } = splitHostPort(body);
+  const portNum = Number(port);
+  if (!host) return { error: '缺少服务器地址' };
+  if (!port || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    // 端口 123123 这种超范围的值，服务商后台的示例串里很常见（脱敏或写错），
+    // 直接放行会让内核拒载整份配置，不如这里点名。
+    return {
+      error:
+        `端口不合法「${port || '(空)'}」（须为 1-65535；` +
+        'host:port:user:pass 里第二段才是端口）',
+    };
+  }
+
+  let autoName = false;
+  if (!name) {
+    const short = host.length > 28 ? `${host.slice(0, 28)}…` : host;
+    name = `🏠IP-${short}`;
+    autoName = true;
+  }
+  const node = { name, type, server: host, port: portNum };
+  if (tls) node.tls = true;
+  if (username) node.username = username;
+  if (password) node.password = password;
+  return { node, autoName, note };
+}
+
+// 把 residential.nodes 归一化成对象数组：字符串解析，对象原样，坏项跳过并说明原因
+function normalizeResidentialNodes(input) {
+  const out = new Map(); // name → node，同名后写覆盖（先删再塞，保持顺序语义）
+  for (const item of Array.isArray(input) ? input : []) {
+    let node = null;
+    let autoNamed = false;
+    if (typeof item === 'string') {
+      const parsed = parseProxyNode(item);
+      if (parsed.error) {
+        console.log(`[住宅出口] 节点串「${item}」解析失败：${parsed.error}，已跳过`);
+        continue;
+      }
+      node = parsed.node;
+      autoNamed = !!parsed.autoName;
+      if (parsed.note) console.log(`[住宅出口] 节点串「${item}」：${parsed.note}，请核对`);
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      node = item;
+    } else {
+      continue;
+    }
+    if (!node.name || !node.server || !node.port) {
+      console.log(
+        `[住宅出口] 节点「${node.name || '(未命名)'}」缺 name / server / port，已跳过`,
+      );
+      continue;
+    }
+    // 自动起的名字撞车（同一 host 多端口 / 同 host 不同账号）时补端口，
+    // 而不是让后一条把前一条顶掉 —— 顶掉等于静默丢节点。
+    if (autoNamed && out.has(node.name)) node.name = `${node.name}:${node.port}`;
+    if (out.has(node.name)) {
+      // 同名节点在 mihomo 里会让内核拒载；这里按「后写生效」处理并说明，
+      // 免得两处各写一次（比如桌面 x-smart 与 USER_CONFIG 都填了）时莫名其妙起不来。
+      console.log(`[住宅出口] 节点名「${node.name}」重复，后一条生效`);
+      out.delete(node.name);
+    }
+    out.set(node.name, node);
+  }
+  return [...out.values()];
+}
+
 function applyResidentialNodes(config) {
-  const list = (Array.isArray(RESIDENTIAL.nodes) ? RESIDENTIAL.nodes : []).filter(
-    (n) => n && n.name && n.server && n.port,
-  );
+  const list = normalizeResidentialNodes(RESIDENTIAL.nodes);
   if (!list.length) return;
   // enabled: false 时不注入：节点的 dialer-proxy 指向「前置-亚洲」，而那一组此时不建，
   // 内核会 proxy not found 拒载整份配置（比「AI 走机场」严重得多）。
@@ -1644,6 +1949,10 @@ function main(config) {
   }
 
   applyUserConfig(config);
+
+  // 地区组改写必须排在配置合并**之后**：USER_CONFIG / x-smart 可能覆盖
+  // regionPriority 的 enabled / targets / othersGroup，IIFE 时代这些覆盖全部无效。
+  applyRegionPriority();
 
   // ===== FlClash 新版安全网（v0.9.1+）=====
   // v0.9.1 起 core/profile_base.go 的 mergeProfileBase 会做两件事：
@@ -2797,4 +3106,16 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = main;
   // 供 build-flclash.js 把默认值渲染到 flclash.js 顶部（只读快照，改了不影响运行）
   module.exports.DEFAULT_CONFIG = DEFAULT_CONFIG;
+  // 地区组清单 + filter + targets：构建自检从这里派生覆盖/顺序断言，不再在构建脚本里手抄一份
+  module.exports.REGION_GROUPS = REGION_GROUPS;
+  // 住宅节点一行串解析（residential.nodes 支持字符串写法）：
+  // 构建脚本做前置校验时用同一个实现，避免两份解析逻辑漂移。
+  module.exports.parseProxyNode = parseProxyNode;
+  // 本次 main() 实际生效的地区配置（含 USER_CONFIG/x-smart 覆盖），供构建自检识别
+  // 「用户主动收窄地区」与「代码漂移」的区别，避免对合法覆盖误报。
+  module.exports.getRegionRuntime = () => ({
+    enabled: !!(REGION_PRIORITY && REGION_PRIORITY.enabled),
+    targets: JSON.parse(JSON.stringify((REGION_PRIORITY && REGION_PRIORITY.targets) || {})),
+    othersGroup: (REGION_PRIORITY && REGION_PRIORITY.othersGroup) || '',
+  });
 }
