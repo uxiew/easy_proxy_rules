@@ -137,7 +137,8 @@ AUTO = fallback[ JP , SG , KR , HK , TW , US , UK , DE , FR , CA , EU , OT ]
 x-smart:
   regionPriority:
     targets:
-      # 越靠前越优先。全部地区组都要写进来，漏一个自检会直接报错
+      # 越靠前越优先。全部地区组都要写进来，漏一个自检会直接报错。
+      # 改了顺序记得同步 smart.js 的 REGION_GROUPS.order（构建期会核对两者一致）
       AUTO: [JP, SG, KR, HK, TW, US, UK, DE, FR, CA, EU]
       AI:   [JP, SG, KR, HK, TW, US, UK, DE, FR, CA, EU]   # 可以和 AUTO 不同，比如只要 [JP, US]
     othersGroup: OT      # 未单列国家的兜底；'' = 不生成（这些节点只能在「全部节点」里手选）
@@ -160,8 +161,28 @@ x-smart:
   （如订阅只剩日本 → `AUTO` 自动变成 `fallback[JP]`），否则内核报 `proxy group AUTO: proxy KR not found`，
   整份配置加载失败。
 
-「`AUTO` 必须覆盖全部地区组」已经写成构建期断言（`build-flclash.js` 的 `REGION_KEYS`）：
-漏掉某个地区组、或者顺序被改乱，`node build-flclash.js` 会直接失败并指出缺了谁。
+「`AUTO` 必须覆盖全部地区组」已经写成构建期断言，漏掉某个地区组、或者顺序被改乱，
+`node build-flclash.js` 会直接失败并指出缺了谁。
+
+断言的地区清单来自 `smart.js` 导出的 `REGION_GROUPS`（构建脚本不再手抄一份），
+分两部分，**故意分开**：
+
+| 字段 | 用途 | 为什么不能互相替代 |
+| --- | --- | --- |
+| `declared` | 查「`AUTO` / `AI` 有没有漏掉某个地区组」 | 由 `smartGroups` 里带 `filter` 的组自动得出，加新地区组不用改这里 |
+| `order` | 查「地区顺序有没有被改乱」 | 独立声明的规范顺序；拿 `targets` 当期望值会让断言变成自证循环 |
+
+**加新地区组的完整步骤**（漏任何一步都会被拦住或漏检）：
+
+1. 在 `smartGroups` 里加带 `filter` 的组定义；
+2. 加进 `DEFAULT_CONFIG.regionPriority.targets` 的 `AUTO` / `AI` 顺序；
+3. 加进 `REGION_GROUPS.order`。
+
+只做 1 不做 3 → 构建报错「地区组 XX 不在 `REGION_GROUPS.order` 里」；
+只做 1、3 不做 2 → 构建报错「`AUTO` 未覆盖地区组：XX」。
+
+> 想调整国家优先级（不改组定义）：同时改 `targets` 与 `REGION_GROUPS.order`。
+> 两处不一致时构建会指出实际顺序与期望顺序的差异。
 
 改完记得在 Clash Party 里点一次 ↻ 重新生成配置；验证：
 
@@ -194,8 +215,8 @@ python3 -c "import sys,json;d=json.load(sys.stdin)['proxies'];[print(g,d[g]['typ
 ```
 README.md                 仓库首页：快速开始 + 文档导航（详细内容都在 docs/）
 docs/                     分项文档：配置 / 流量入口 / 客户端 / 坑 / 验证 / 安全
-scripts/                  敏感信息扫描 + 名单同步（scan-sensitive / sync-sensitive）
-.githooks/                pre-commit / commit-msg 本地拦截
+scripts/                  敏感信息扫描 + 名单同步 + 产物同步检查（scan-sensitive / sync-sensitive / check-artifact-sync）
+.githooks/                pre-commit（敏感信息 + 产物同步）/ commit-msg 本地拦截
 .github/workflows/guard.yml  CI 全历史兜底扫描
 smart.js                  主脚本：建组 + 生成规则（只有逻辑，没有域名清单）
 flclash.js                FlClash 单文件覆写（占位符版，由 build-flclash.js 生成，勿手改）

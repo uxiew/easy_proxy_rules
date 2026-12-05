@@ -32,7 +32,8 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 
 | 想要 | 写法 | 结果 |
 | --- | --- | --- |
-| 加一条 | `processes: [{ value: 'ai.manus.agents', proxy: 'US' }]` | 默认 10 条不动，末尾补 1 条 |
+| 加一条（推荐按组） | `processes: { US: ['ai.manus.agents'] }` | 默认 14 条不动，US 组末尾补 1 条 |
+| 加一条（旧写法） | `processes: [{ value: 'ai.manus.agents', proxy: 'US' }]` | 同上，兼容存量覆写 |
 | 改默认那条 | 只写要改的字段：`{ name: 'residential-in', proxy: 'US' }` | 按身份找到默认项，逐字段覆盖，没写的 `port` 等自动保留 |
 | 删默认那条 | `processes: [{ value: 'com.whatsapp', remove: true }]` | 从默认值里摘掉；字符串数组写 `{ remove: 'DOMAIN-SUFFIX,xxx' }` |
 | 只留自己的 | `processes: { mode: 'replace', items: [...] }` | 整份替换（等价于旧行为） |
@@ -42,6 +43,33 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 「身份」怎么定：对象看 `type` + `value`／`name`／`port`（`processes` 因此不会把包名规则和路径正则
 混为一条，`ports` 只认 `name`），字符串数组看字符串本身。`regionPriority.targets.AUTO` 这类
 嵌套数组同样按追加处理。
+
+### `processes` 合并的四个边界（实测确认）
+
+| 写法 | 结果 | 说明 |
+| --- | --- | --- |
+| `processes: {}` | **默认 14 条全部保留** | 空映射归一化为「追加 0 项」，幂等，不清空 |
+| `processes: []` | 同上 | 空数组同样是「追加 0 项」 |
+| `processes: { mode: 'replace', items: {} }` | **清空（0 条）** | 唯一的清空路径；`items` 也支持按组映射 |
+| `processes: ['com.foo']`（旧写法纯字符串） | **整条被忽略并告警** | 默认项是对象数组，所以数组补丁只接受对象；映射写法里字符串才合法 |
+
+其他要点：
+
+- **身份不含 `proxy`**：`type|value` 相同就是同一条。所以 `processes: { US: ['com.whatsapp'] }`
+  会把默认的 `com.whatsapp → 住宅出口` **原地改成 US**，不会新增第二条；这是「按身份原位覆盖」
+  的预期行为，不是 bug。
+- **同一个 `value` 配不同 `type` 是两条独立规则**：例如 `uid` 与 `path-regex` 身份不同，
+  分别生成 `UID,...` 与 `PROCESS-PATH-REGEX,...`，不会互相覆盖。
+- **组名不加白名单**：键写成 `US `（带尾空格）或 `XXX`（不存在的组），会原样生成
+  `PROCESS-NAME,xxx,US ` 这类落点，内核加载时报 `proxy not found` 并拒载整份配置。
+  写映射键时务必与策略组名逐字一致（`住宅出口` / `AI` / `US` / 内置 `DIRECT` 等）。
+  - 不存在的组名：`node build-flclash.js` 的「悬空落点」检查会拦住。
+  - **带尾空格的组名**：曾因落点比对时统一 `trim` 而被漏过，现已补专门的进程规则空格检查，
+    构建自检同样会拦下并提示检查映射键。桌面端用 `x-smart` 时没有构建自检，需自己核对。
+- **删除可按身份或按值**：映射里写 `{ value: 'com.whatsapp', remove: true }` 或
+  `{ remove: 'com.whatsapp' }` 都能摘掉默认项，两种写法等价。
+- **两种写法可混用**：`USER_CONFIG` 用旧数组、`x-smart` 用新映射时，两层依次叠加，
+  后一层按身份覆盖前一层。
 
 > 桌面端为什么推荐 `x-smart`：`smart.js` 通常是**远程覆写**，改本地文件下次更新就被覆盖；
 > 而 `x-smart` 写在你自己那个本地 YAML 里，跟着订阅走、不跟着脚本走。
@@ -87,12 +115,17 @@ x-smart:                 # ← 不要写 +x-smart
       "primary": "🏠IP-JP",
       "nodes": [
         { "name": "🏠IP-JP", "type": "http", "server": "203.0.113.10",
-          "port": 7012, "username": "u", "password": "p" }
+          "port": 7012, "username": "u", "password": "p" },
+        "gw.nobleproxy.com:27864:user:pass#🏠US-Noble"
       ]
     }
   }
 }
 ```
+
+`nodes` 里同样可以只贴一行串（JSON 里就是字符串元素），解析逻辑与桌面端共用同一个
+`parseProxyNode`；**构建时会先解析一遍**，解析不了就指名报错并停止出产物，
+不会带着坏节点送你到手机上。
 
 - `mode` 不用写，构建时默认就是 `"flclash"`；写了别的值（`"clash"`）会照办。
 - `nodes` 里的 `type` 按服务商给的协议填（HTTP 代理写 `http`，SOCKS5 才写 `socks5`），
@@ -106,6 +139,48 @@ x-smart:                 # ← 不要写 +x-smart
 **不带 `build-flclash.js`、直接 paste 单文件脚本**：改文件顶部的 `USER_CONFIG` 即可，
 键名一模一样。手机端每次重新构建会覆盖它 —— 长期使用请写进 `flclash-credentials.json`。
 
+### 节点可以只贴「一行串」
+
+服务商后台通常给一串 `host:port:user:pass`，不必手拆成四个字段 —— `nodes` 的每一项
+既可以是对象，也可以直接是字符串：
+
+```yaml
+x-smart:
+  residential:
+    nodes:
+      - 'gw.nobleproxy.com:12345:npn0lycspa:你的密码'        # 冒号分隔串，按 http
+      - 'socks5://user:pass@1.2.3.4:7012'                    # 协议://账号@地址:端口
+      - 'https://user:pass@gate.example.com:443'             # = http + tls
+      - '203.0.113.10:8080'                                  # 无认证
+      - 'gw.nobleproxy.com:12345:user:pass#🏠US-Noble'        # # 后面是节点名
+```
+
+识别规则：
+
+| 写法 | 结果 |
+| --- | --- |
+| `scheme://user:pass@host:port` | `scheme` 取 `http` / `https` / `socks5` / `socks5h`，`https` 自动加 `tls: true` |
+| `host:port:user:pass` | 按 `http` 处理（服务商后台最常见的导出格式） |
+| `host:port:user` | 只有用户名 |
+| `host:port` | 无认证 |
+| `user:pass@host:port` | 省略协议，按 `http` |
+| 末尾 `#名字` | 指定节点名（不写则自动起 `🏠IP-<host>`，同名自动加端口后缀） |
+
+几点要注意：
+
+- **名字决定进哪个组**，不是装饰：含 `🏠` / `IP-` 才会进「住宅出口」；含 `US` / `美` / `🇺🇸`
+  才会被 `US` 组收编。`gw.nobleproxy.com:12345:u:p#🏠US-Noble` = 两者都进。
+  ⚠️ 反过来也成立：**名字带 `🏠` / `IP-` 的节点被刻意排除在所有地区组之外**
+  （`getFilterMatchedNodes` 把 `nodePattern` 并进 `exclude-filter`），
+  所以它不会进 `AUTO` / `US` 组 —— 这是设计如此，防止住宅流量被自动择优选中按 GB 烧掉，
+  也防止 `AUTO → 住宅 → AUTO` 的调用环。要让某个客户端固定走它，用 `appProxy.ports`
+  把端口直接指向节点名。
+- **端口必须 1-65535**：`123123` 这种（后台示例串常见）会被拒绝并提示，不会静默生成坏节点。
+- **多于 4 段只提示不猜**：`host:port:user:pass:session` 这类带尾部标识的写法，第 5 段起
+  会被并入密码并打一条提示 —— 含义因服务商而异，猜错了就是认证失败。需要精确控制就写对象。
+- **只支持 HTTP / SOCKS5**：`ss:// vmess:// trojan://` 需要额外参数，写了会报错；
+  那些走订阅，不走这里。
+
 ## 键表
 
 键名和第 0 部分一致（驼峰）。**只有这些键**，写别的会报警。
@@ -115,7 +190,7 @@ x-smart:                 # ← 不要写 +x-smart
 | 键 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `enabled` | `true` / `false` / `'auto'` | `true` | 三态开关，见 [没有家宽怎么办](configuration.md#没有家宽怎么办residentialenabled-三态开关) |
-| `nodes` | 数组 | `[]` | 住宅节点凭据 `{ name, type?, server, port, username, password, … }`，两端同一处；`dialer-proxy` 自动补 |
+| `nodes` | 数组 | `[]` | 住宅节点凭据：对象 `{ name, type?, server, port, username, password, … }`，或直接写一行串（见上一节）。两端同一处；`dialer-proxy` 自动补 |
 | `primary` | 字符串 | `''` | 锁哪一台：先完整匹配、再 includes（须恰好 1 台）。**写成对象 = 锁定失败 → 只剩 REJECT**。留空且写了 `nodes` = 锁第一台 |
 | `pinOnly` | 布尔 | `true` | 只放 `primary` 那一台，其余不进组 |
 | `pinMiss` | `'reject'` / `'collect'` | `'reject'` | 锁不上时：只剩阻断 / 退回收编 |
@@ -135,11 +210,26 @@ x-smart:                 # ← 不要写 +x-smart
 | 键 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `ports` | 数组 | `[{ residential-in, 7865, 住宅出口 }]` | 专用端口：进这个端口跳过规则；仅桌面端 |
-| `processes` | 数组 | 内置 **10 条**（4 条 Android 包名 + macOS `Claude.app` / `claude` CLI 路径正则 / `ChatGPT.app` / `Antigravity.app` / `agy` / `devin-cli`） | `{ value, type?, proxy }`，`type` 可为 `path` / `path-regex` / `name-regex` / `uid` |
+| `processes` | **按组映射**（对象） | 内置 **14 条**：`住宅出口` 7 条 + `AI` 3 条 + `US` 4 条（Wise / Twitter / Cash App / Quetta） | `{ '出口组名': ['包名或进程名', { value, type? }] }`，`type` 可为 `path` / `path-regex` / `name-regex` / `uid`；组名可为内置策略 `DIRECT` |
 
-数组是**追加**：写了 `processes` 只是在默认 10 条后面补，不会顶掉默认规则；想把默认的 `com.whatsapp`
-从住宅出口拿掉，写 `{ value: 'com.whatsapp', remove: true }`。要彻底不要默认值才用
-`{ mode: 'replace', items: [...] }`。规则生效顺序 = 默认在前、自己加的在后，同一身份原位覆盖（顺序不变）。
+`processes` 的键是**出口组名**，值是该组的进程列表——`proxy` 只写一次，不再每条重复。
+列表项可以是字符串（包名 / 进程名），或 `{ value, type? }` 对象（需要非默认匹配类型时）。
+
+```yaml
+processes:
+  US:
+    - com.myapp.android
+    - { value: '^/Applications/MyApp\.app/', type: path-regex }
+  住宅出口:
+    - com.mybank.android
+```
+
+**旧数组写法仍然兼容**（每项自带 `proxy`），存量覆写不会失效。两种写法可混用。
+
+补写是**追加**：只写要加的组 / 条目，默认项不会丢。删默认项仍写
+`{ value: 'com.whatsapp', remove: true }`（放在任意数组里即可）；整份替换用
+`{ mode: 'replace', items: { US: [...] } }` 或 `items: [{ value, proxy }]`。
+同一身份原位覆盖（顺序不变），所以同一进程写在两组时后写的组胜出、不会生成两条重复规则。
 
 同一身份命中默认项时是**逐字段覆盖**，所以 `ports` 只写 `{ name: 'residential-in', proxy: 'US' }`
 就能把 7865 那条换出口、端口不动。新增条目则必须有 `value` + `proxy`（`ports` 是 `name` + `port` + `proxy`），

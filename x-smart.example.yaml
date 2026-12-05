@@ -25,8 +25,15 @@ x-smart:
 
     # 住宅凭据（可选）：和手机端是同一个键，写了脚本会自动注入节点并补 dialer-proxy。
     # 你也可以继续用下面的 +proxies，两者等价；节点名要能命中 nodePattern（带 🏠 / 住宅 等）。
+    # 每项可以是对象，也可以直接贴服务商给的一行串（末尾 #名字 可指定节点名）：
     # nodes:
     #   - { name: '🏠IP-JP', type: http, server: 203.0.113.10, port: 7012, username: 'user', password: 'pass' }
+    #   - 'gw.nobleproxy.com:12345:your-username:your-password#🏠US-Noble'
+    #   - 'socks5://user:pass@1.2.3.4:7012#🏠IP-US-A'
+    #   - 'https://user:pass@gate.example.com:443'
+    # ⚠️ 一行串只在 residential.nodes 里支持；+proxies 必须写完整对象（内核不认字符串）。
+    # ⚠️ 名字含 🏠 / IP- 才会进「住宅出口」，但这类名字也被排除在所有地区组之外
+    #    （防止住宅流量被自动择优烧掉）——要让某客户端固定走它，用 appProxy.ports 指向节点名。
 
     # 锁不上时：'reject' = 只剩阻断（默认，最安全）｜'collect' = 退回收编
     pinMiss: 'reject'
@@ -54,13 +61,21 @@ x-smart:
     # group: '住宅出口'
 
   # ---------- 应用级分流 ----------
-  # 数组是「追加 + 同身份原位覆盖」：下面只写要加的那些，默认 10 条不会丢。
-  #   删默认项：{ value: 'com.whatsapp', remove: true }
-  #   只要自己的：processes: { mode: 'replace', items: [...] }
+  # processes 按「出口组 → 进程列表」写，proxy 只写一次；默认 14 条不会丢。
+  # 银行/金融 App 不要写这里（拦不住 VPN 检测），请在 FlClash「应用」页移出 VPN 白名单。
+  #   列表项：包名/进程名字符串，或 { value, type? }（type: path / path-regex / name-regex / uid）
+  #   删默认项：{ value: 'com.whatsapp', remove: true }（放任意数组里即可）
+  #   整份替换：{ mode: 'replace', items: { US: [...] } }
+  # 旧的每项自带 proxy 的数组写法仍兼容。
+  #   processes: {}  = 什么都不改（默认 14 条保留，不会清空）
+  #   要清空才写 { mode: 'replace', items: [] }
+  #   ⚠️ 组名不做白名单：'US '（带空格）或 'XXX' 会生成悬空落点，内核拒载整份配置。
+  #      手机端构建自检会拦；桌面端 x-smart 没有自检，需自己核对组名逐字一致。
   # appProxy:
   #   processes:
-  #     - { value: 'ai.manus.agents', proxy: 'US' }
-  #     - { value: '^/Applications/Cue\.app/', type: 'path-regex', proxy: 'US' }
+  #     US:
+  #       - ai.manus.agents
+  #       - { value: '^/Applications/Cue\.app/', type: path-regex }
 
   # ---------- 省流量 ----------
   # traffic:

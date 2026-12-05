@@ -130,11 +130,14 @@ node build-flclash.js                  # 生成手机端单文件产物并执行
 git config core.hooksPath .githooks    # 首次 clone：启用提交前敏感信息扫描 hook
 node scripts/sync-sensitive.mjs        # 更换 IP/凭据后同步本地脱敏检测名单
 node scripts/scan-sensitive.mjs --all  # 手动全量扫描防泄漏
+node --experimental-strip-types scripts/check-artifact-sync.ts  # 产物与源码指纹是否同步
 bun scripts/check-groups.ts --profile <订阅.yaml>   # 加订阅前自查：组环 / 悬空引用 / 空组
 bun scripts/pf-killswitch.ts render               # 代理崩溃断网兜底（见 fail-closed.md）
 ```
 
-修改后手机端需重新导入生成的 `flclash-private.js`；桌面端在面板重载覆写即可。
+修改后手机端需重新导入生成的 `flclash-private.js`；桌面端要**把新 `smart.js` 贴回覆写面板**
+（或用远程地址让它自动更新）**再**重载——只改仓库文件、不更新面板里那份脚本，新语法不会生效
+（踩过一次：新节点被旧脚本静默丢弃，端口在监听但一连就断，见 [known-issues §9](docs/known-issues.md)）。
 
 **使用与维护须知**：
 
@@ -153,7 +156,7 @@ build-flclash.js          手机端构建脚本与自检
 ruleset/                  域名与 IP 规则集（ai-strict / ai.yaml / residential / …）
 docs/                     分项详细文档
 claude-guard/             Claude Code 终端启动守卫与环境体检
-scripts/ .githooks/       敏感信息扫描脚本与 Git hook
+scripts/ .githooks/       敏感信息扫描、产物同步检查与 Git hook
 residential.example.yaml  住宅节点本地覆写模板
 x-smart.example.yaml      自定义配置模板
 ```

@@ -69,7 +69,7 @@ x-smart:
 
 | 位置 | 原来写的 | 实际 |
 | --- | --- | --- |
-| `configuration.md` / `traffic-entry.md` | 默认 9 条进程规则 | **10 条**（漏了 `devin-cli`） |
+| `configuration.md` / `traffic-entry.md` | 默认 9 条进程规则 | 当时 **10 条**（漏了 `devin-cli`）；现为 **14 条**（新增 Wise / Twitter / Cash App / Quetta → US） |
 | `traffic-entry.md` | `PROCESS-PATH,/opt/homebrew/bin/agy` | `PROCESS-PATH-REGEX,^/opt/homebrew/bin/agy` |
 | `getting-started.md` | 「所有 YAML 覆写都必须排在 `smart.js` 之后」 | 规则类在后，**配置类（`x-smart`）必须在前** |
 
@@ -78,11 +78,53 @@ x-smart:
 ## 8. 自查检查单（改完 `smart.js` 跑一遍）
 
 ```bash
-node build-flclash.js                                  # 构建自检（组环 / 关键域名 / 规则集条目）
+node build-flclash.js                                  # 构建自检（组环 / 关键域名 / 规则集条目 / 地区覆盖与顺序）
+node --experimental-strip-types scripts/check-artifact-sync.ts   # flclash.js 是否与 smart.js 同步
 bun scripts/check-groups.ts --config "$HOME/Library/Application Support/mihomo-party/work/config.yaml" --quiet
 node scripts/scan-sensitive.mjs --all                  # 敏感值
 grep -rn "9 条\|前置-日本\|PROCESS-PATH," docs/          # 陈旧数字与旧写法
 ```
 
-前三条能自动化，最后一条只能人工判断——**数字类描述尽量别写死在文档里**，或者写成
+第 2 条现在已接进 `pre-commit`（碰到源文件才检查），平时不用手动跑；
+`--no-verify` 绕过 hook 后手动补一次即可。
+
+前四条能自动化，最后一条只能人工判断——**数字类描述尽量别写死在文档里**，或者写成
 「默认若干条（以 `DEFAULT_CONFIG` 为准）」。
+
+**桌面端还要多做一步**（不在上面的检查里）：把新 `smart.js` 贴回 Clash Party 的覆写面板再重载。
+`check-artifact-sync.ts` 只管 `flclash.js`，面板里那份脚本是**另一份副本**，它不会发现
+（见 §9）。
+
+## 9. 改了仓库 ≠ 生效：面板里那份脚本是副本
+
+现象（2026-12-05 实测踩到）：给 `residential.nodes` 加了一行串
+`gw.nobleproxy.com:27864:user:pass#🏠US-Noble`，`appProxy.ports` 也加了 `7867`，
+配置重载后：
+
+- `7867` 端口**在监听**（`nc -z` 能连上）
+- 但客户端一用就断，AliasMode 报「代理连接失败」，`curl -x` 返回 `HTTP=000`（约 10ms 就断）
+- 实时 `config.yaml` 里 `🏠US-Noble` **只出现在 listener 的 `proxy:` 里，`proxies` 段根本没有这个节点**
+
+根因：Clash Party 覆写面板里存的是 `smart.js` 的**一份副本**（`override/<hash>.js`）。
+仓库改了、面板没更新，跑的还是旧逻辑 —— 旧版 `applyResidentialNodes` 的过滤条件是
+`n => n.name && n.server && n.port`，字符串写法直接被丢；而 `appProxy.ports` 是旧版就支持的，
+于是生成了一个**指向不存在节点**的 listener。内核不管 listener 的 `proxy` 能不能解析，
+端口照常绑定，请求进来才失败 —— 所以「端口通、代理不通」是最迷惑的症状。
+
+排查三步：
+
+```bash
+# 1) 面板里的脚本是不是当前 smart.js（大小/特征串一比就知道）
+ls -l "$HOME/Library/Application Support/mihomo-party/override/"*.js
+grep -c parseProxyNode "$HOME/Library/Application Support/mihomo-party/override/"<hash>.js
+
+# 2) 实时配置里节点到底在不在（只看 listener 有不算）
+grep -c "US-Noble" "$HOME/Library/Application Support/mihomo-party/work/config.yaml"   # 应为 2：proxies + listener
+
+# 3) 直接对端口发一次请求（比客户端测试更能定位）
+curl -s -x http://127.0.0.1:7867 --max-time 20 https://ipinfo.io/json
+```
+
+修法：把当前 `smart.js` 覆盖到面板那份脚本，重启（或重载）Clash Party 让它重新生成配置。
+这次修完 `grep -c` 从 1 变 2，`7867` 出口为美国 Ashburn（Cox 家宽），`7865` 仍是东京，
+「住宅出口」成员没变（AI 不受影响）。

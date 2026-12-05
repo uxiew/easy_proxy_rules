@@ -94,6 +94,18 @@
   #   dialer-proxy: 前置-亚洲
 
 # ------------------------------------------------------------
+# 一行串写法（仅 x-smart.residential.nodes 支持，+proxies 不支持）
+# ------------------------------------------------------------
+# +proxies 的每一项必须是完整对象 —— 内核不认字符串。懒得拆字段时改用 nodes：
+#   x-smart:
+#     residential:
+#       nodes:
+#         - 'gw.nobleproxy.com:12345:your-username:your-password#🏠 住宅-US'
+#         - 'socks5://user:pass@1.2.3.4:7012#🏠 住宅-A'
+# 支持 http:// / https:// / socks5:// / host:port:user:pass / host:port 等写法，
+# `#` 后面是节点名。详见 docs/custom-config.md 的「节点可以只贴一行串」。
+
+# ------------------------------------------------------------
 # 可选：临时给某些域名补规则（不改 smart.js 也能加）
 # 规则会插到最前面，优先级高于 smart.js 里的住宅规则和所有 RULE-SET。
 # ⚠️ 这些规则指向「住宅出口」：把 residential.enabled 设为 false（无家宽）时，

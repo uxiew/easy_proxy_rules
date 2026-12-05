@@ -37,7 +37,7 @@ FlClash 没有覆写链（不能 script + YAML 叠加），所以用构建脚本
          "primary": "🏠 住宅-JP",
          "nodes": [
            { "name": "🏠 住宅-JP", "type": "http", "server": "...", "port": 7012, "username": "...", "password": "..." },
-           { "name": "🏠 住宅-US", "type": "http", "server": "...", "port": 5432, "username": "...", "password": "..." }
+           "gw.nobleproxy.com:12345:user:pass#🏠US-Noble"
          ],
          "prefer": "JP"
        },
@@ -45,6 +45,13 @@ FlClash 没有覆写链（不能 script + YAML 叠加），所以用构建脚本
      }
    }
    ```
+
+   `nodes` 的每一项既可以是对象，也可以直接是服务商给的一行串 —— 与桌面端
+   `x-smart.residential.nodes` **完全同源**：运行期用 `smart.js` 的 `parseProxyNode` 解析，
+   构建时用同一个函数做前置校验（解析不了的节点会指名报错，不会带着坏节点出产物）。
+   支持 `http://` / `https://` / `socks5://` / `socks5h://` / `host:port:user:pass` /
+   `host:port`，末尾 `#名字` 指定节点名。详见
+   [配置项 → 节点可以只贴一行串](custom-config.md#节点可以只贴一行串)。
 
    构建时整段 `config` 会变成**产物文件顶部的 `USER_CONFIG`**（重新构建不会丢；直接改产物里的
    `USER_CONFIG` 会被下次构建覆盖）。`mode` 不写也默认 `"flclash"`；`upstream` 不写 =
@@ -69,21 +76,29 @@ FlClash 没有覆写链（不能 script + YAML 叠加），所以用构建脚本
 > 把 `nodes` 填成真的即可走完整住宅链，和桌面端同一条配置。
 
 > **手机上「指定某个 App 走某个组」**：`listeners` 在 FlClash 模式会被跳过（手机没有自填代理端口这条路），  
-> 用 `appProxy.processes` 写**包名**，例如 `{ value: 'org.telegram.messenger', proxy: 'US' }`。  
+> 用 `appProxy.processes` 写**包名**，例如 `processes: { US: ['org.telegram.messenger'] }`
+> （旧的 `{ value, proxy }` 数组写法也兼容）。  
 > 详见 [应用级分流](traffic-entry.md#应用级分流指定应用走指定组)。最外层「哪些 App 进 VPN」由 FlClash 的「应用」页控制。
+>
+> **手机端没有 `listeners`，所以「固定走某台自备节点」只剩两条路**：把这台的**完整名字**写进
+> `residential.primary`（`pinOnly` 默认 true，组内只剩它），规则/进程指向 `住宅出口`；
+> 或者接受规则指向组、由组决定出口。**规则落点不能直接写节点名**——构建自检会判
+> `悬空落点「🏠US-Noble」`（它只认策略组名与内置策略）。这也是住宅节点被排除在地区组之外后，
+> 手机上无法靠 `US` 组挑中它的原因。
 
-生成的文件**顶部自带构建元信息**，拿到任何一份 flclash 配置，看头部就知道它对应哪一版逻辑（以下是某次构建的输出，数值以实际文件头部为准）：
+生成的文件**顶部自带构建元信息**，拿到任何一份 flclash 配置，看头部就知道它对应哪一版逻辑：
 
 ```
- * 构建时间    : 2026-11-17 15:05:07
- * 源文件      : smart.js  sha256:b2e0ae14f23b  2496 行 / 123961 字节
- * 源码提交    : 76331f0
+ * 构建时间    : <每次构建自动生成>
+ * 源文件      : smart.js  sha256:<当前源指纹>  <行数> 行 / <字节数> 字节
+ * 源码提交    : <构建时的 git HEAD>
  * 构建命令    : node build-flclash.js
  * 住宅节点    : （未配置）AI 走 AI 组
 ```
 
-（上面是仓库里 `flclash.js` 的实际头部；`flclash-private.js` 同一行会显示真实
-`server:port`，那是整个文件里唯一含凭据的地方。）
+`flclash.js`（占位符版）与 `flclash-private.js`（私有版）的 `sha256` 指纹**必定相同**——
+两者只在顶部配置段不同（私有版会显示真实 `server:port`，那是整个文件里唯一含凭据的地方），
+`smart.js` 全文完全一样。具体数值以实际文件头部为准，不在文档里写死。
 
 `sha256` 是**源指纹**：同一份 `smart.js` 生成的两份产物指纹必须一致；手机上贴的版本与仓库里
 `flclash.js` 的指纹对不上，就说明该重新生成并粘贴了。
@@ -110,6 +125,35 @@ FlClash 没有覆写链（不能 script + YAML 叠加），所以用构建脚本
 | 占位符版不得生成「住宅出口」 | 公共版粘到手机上 AI 全被 `REJECT` |
 | 规则集条目数不低于下限（约当前 70%） | 清单被清空 / 截断 |
 | `ai-strict.list` 必须覆盖四个关键域名 | 漏一条就整类流量走机场 |
+| `AUTO` / `AI` 覆盖全部地区组，且顺序符合 `REGION_GROUPS.order` | 只串几个国家、其余丢进 `OT` 混选 → 出口国家漂移 |
+| 新加的地区组必须同时写进 `REGION_GROUPS.order` | 顺序断言查不出它被漏掉 |
+| 进程规则落点 / 策略组名不得含首尾空格 | 映射键写成 `US ` → 内核按字面找不到组名，拒载整份配置 |
+
+地区清单由 `smart.js` 导出的 `REGION_GROUPS` 派生，构建脚本里**不再手抄一份**——
+两处各维护一份的话，加地区组时漏改一处，断言就会拿旧名单核对新结构，要么误报、
+要么静默放过真正的漂移。详见 [国家优先](architecture.md#国家优先regionpriority)。
+
+## 提交前：产物同步检查
+
+`flclash.js` 是**已入库**的构建产物，别人会直接参考它。为避免「改了 `smart.js` 忘了重建」
+让它长期落后，`pre-commit` 会在本次提交碰到 `smart.js` / `build-flclash.js` / `ruleset/` 时
+比对指纹（`smart.js` 当前的 sha256 与 `flclash.js` 头部记录的那一行）：
+
+```text
+✗ flclash.js 与 smart.js 不同步：
+  smart.js 当前指纹  : 1b7828d2681f
+  flclash.js 记录的是 : 35b1a9765790
+  处理：node build-flclash.js && git add flclash.js
+```
+
+指纹不匹配就拒绝提交。也可以手动跑：
+
+```bash
+node --experimental-strip-types scripts/check-artifact-sync.ts
+```
+
+> 检查只比对指纹、不重新构建：构建会写入时间戳与 commit，每次都不同，
+> 重新构建必然产生无意义的 diff。
 
 失败长这样（**一个文件都不会写**，上一版产物还在）：
 

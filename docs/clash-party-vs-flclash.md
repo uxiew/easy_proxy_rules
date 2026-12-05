@@ -44,8 +44,12 @@ bun -e '...' # 见下方结果
 # → configuration file ... test is successful
 ```
 
-产物结构：**60 条规则 / 18 个组 / 5 条进程规则 / 11 条 STUN 拦截**，`US` 组存在，`住宅出口` 组存在。
+当时产物结构：**60 条规则 / 18 个组 / 5 条进程规则 / 11 条 STUN 拦截**，`US` 组存在，`住宅出口` 组存在。
 `GeoSite rule anthropic => 住宅出口, records: 4` 说明 AI 规则也正确落到住宅组。
+
+> 这是一次性实测快照，数字对应测试当时的配置，不是当前默认值；
+> 当前进程规则已改为按组映射、共 14 条，规则总数也随之变化。
+> 需要最新结构就跑 `node build-flclash.js` 后看产物，或跑 `scripts/check-groups.ts`。
 
 ## 3. 逐项差异
 

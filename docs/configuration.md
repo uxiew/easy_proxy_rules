@@ -15,11 +15,11 @@
 | 配置                             | 默认              | 作用                                                                                                   |
 | ------------------------------ | --------------- | ---------------------------------------------------------------------------------------------------- |
 | `residential.enabled`          | `true`          | 住宅出口三态开关：`true` = 有家宽（默认）；`false` = **没有家宽**（两组不生成、住宅节点移除、规则改投 `AI`）；`'auto'` = 看运行时有没有住宅节点（`residential.nodes` 或有名字命中 `nodePattern` 的节点），看不到即按无家宽处理；占位符版 `flclash.js` 用的就是它。见下文「没有家宽怎么办」 |
-| `residential.nodes`            | `[]`            | 住宅节点凭据，桌面 / 手机同一个位置。每项 `{ name, type?, server, port, username, password, … }`，`dialer-proxy` 由脚本补；`primary` 留空时锁第一台 |
+| `residential.nodes`            | `[]`            | 住宅节点凭据，桌面 / 手机同一个位置。每项 `{ name, type?, server, port, username, password, … }`，或直接写一行串（`socks5://u:p@h:port`、`h:port:user:pass#名字`，见 [custom-config](custom-config.md#节点可以只贴一行串)）；`dialer-proxy` 由脚本补；`primary` 留空时锁第一台 |
 | `residential.aiStrict`         | `true`          | AI 服务商走住宅（推荐）                                                                                        |
 | `residential.allAI`            | `false`         | 整个 `forAI` 走住宅——**别开**，`ai.yaml` 里有 `DOMAIN-REGEX,google.*`，会连 `googlevideo.com`（YouTube 视频流）一起烧住宅流量 |
 | `appProxy.ports`              | `[7865 → 住宅出口]` | 专用端口列表：端口整体绑到指定组/节点，跳过规则。见 [应用级分流](traffic-entry.md)                                                                    |
-| `appProxy.processes`          | **10 条**（4 条 Android 包名 + macOS `Claude.app` / `claude` CLI / `ChatGPT.app` / `Antigravity.app` / `agy` / `devin-cli`，桌面全部用路径正则） | 进程/包名规则，插在 `rules` 最前。桌面写路径正则，Android 写包名 |
+| `appProxy.processes`          | **按组映射，14 条**：`住宅出口` 7 条（WhatsApp / Talkatone / ChatGPT / Claude 包名 + `Claude.app` / `claude` CLI / `ChatGPT.app` 路径正则）、`AI` 3 条（Antigravity / agy / devin-cli）、`US` 4 条（Wise `com.transferwise.android` + Twitter / Cash App / Quetta） | 进程/包名规则，插在 `rules` 最前。键是出口组名，值是包名/路径列表；旧数组写法仍兼容。**银行 App 不适用**，见 [应用级分流](traffic-entry.md#应用级分流指定应用走指定组) |
 | `residential.escapeToAI`       | `false`         | 是否把 `AI` 放进「住宅出口」当手动逃生口。默认 `false` = 住宅挂了只能阻断，不会静默换机场 IP                                             |
 | `residential.dedicatedPort`    | `0`（已迁移）        | **旧字段**，仅兼容用：填非 0 值且 `appProxy.ports` 里没有 `residential-in` 时自动补一条                                   |
 | `residential.upstream.enabled` | `true`          | 建「前置-亚洲」组：住宅节点的 `dialer-proxy` 指向它                                                                   |

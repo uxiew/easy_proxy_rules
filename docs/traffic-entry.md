@@ -23,16 +23,20 @@ x-smart:
       - { name: residential-in, port: 7865, proxy: 住宅出口 }   # 默认启用
       - { name: ai-in, port: 7866, proxy: AI }
     # 方式二：进程名 / 路径 / 路径正则 / 包名 / UID（桌面 + Android 通用）
+    # 按「出口组 → 进程列表」写，proxy 只写一次（旧的每项自带 proxy 写法仍兼容）
     processes:
-      - { value: Telegram, proxy: US }
-      - { value: '/Applications/Cursor.app/Contents/MacOS/Cursor', type: path, proxy: AI }
-      - { value: '^/Applications/Claude\.app/', type: path-regex, proxy: 住宅出口 }  # Electron 整个 App
-      - { value: org.telegram.messenger, proxy: US }   # Android 包名
+      US:
+        - Telegram                                        # 进程名
+        - org.telegram.messenger                          # Android 包名
+        - { value: '/Applications/Cursor.app/Contents/MacOS/Cursor', type: path }
+      AI:
+        - { value: '^/Applications/Claude\.app/', type: path-regex }  # Electron 整个 App
 ```
 
-> 数组是**追加**：写了 `processes` 只是往后补，默认 10 条照常生效；`ports` 按 `name` 认，
-> 重写默认那条同名项就是原位覆盖。删默认项写 `{ value: 'xxx', remove: true }`，
-> 要整份替换才用 `{ mode: 'replace', items: [...] }`。详见[配置项](custom-config.md)。
+> 补写是**追加**：写了 `processes` 只是往后补，默认 14 条照常生效（含 Wise
+> `com.transferwise.android` → US）；`ports` 按 `name` 认，重写默认那条同名项就是原位覆盖。
+> 删默认项写 `{ value: 'xxx', remove: true }`，整份替换用
+> `{ mode: 'replace', items: [...] }`。详见[配置项](custom-config.md)。
 
 ### 方式一：专用端口（桌面端）
 
@@ -82,7 +86,14 @@ Android 上是**三层**机制，别混：
 | ② 进内核后走哪个组      | `appProxy.processes`（包名） | 同一个 VPN 内，Telegram 走 US、Chrome 走 AUTO |
 | ③ 同一 App 内按域名细分 | `rules`                   | 例如 Chrome 里 claude.ai 走住宅、其余走 AUTO    |
 
-> **仓库默认已启用 10 条**（见 `smart.js` 的 `DEFAULT_CONFIG.appProxy.processes`；**只需要加自己那几条，默认值会自动合并**）：
+> ⚠️ **银行 / 金融 App 要放在第 ① 层，不要写进 `processes`**：
+> 银行风控检测的是「设备是否挂着 VPN」（Android 的 `TRANSPORT_VPN` 等），
+> 这个判断发生在流量进内核**之前**。第 ② 层的 `PROCESS-NAME,xxx,DIRECT` 只决定
+> 「已经进内核的流量走哪个出口」，管不到检测本身——照样被判定为代理环境。
+> 正确做法：FlClash → 设置 → 应用，把银行 App **移出 VPN 白名单**，
+> 它的连接直接走物理网络，系统也不会给这条连接打上 VPN 标记。
+
+> **仓库默认已启用 14 条**（见 `smart.js` 的 `DEFAULT_CONFIG.appProxy.processes`；**只需要加自己那几条，默认值会自动合并**）：
 >
 > | 规则 | 目标 | 生效端 |
 > | --- | --- | --- |
@@ -93,6 +104,8 @@ Android 上是**三层**机制，别混：
 > | `PROCESS-PATH-REGEX,^/Applications/Antigravity\.app/` | `AI` | macOS（Antigravity 桌面端） |
 > | `PROCESS-PATH-REGEX,^/opt/homebrew/bin/agy` | `AI` | macOS（Antigravity CLI） |
 > | `PROCESS-PATH-REGEX,^/opt/homebrew/Caskroom/devin-cli/` | `AI` | macOS（Devin CLI，软链接解引用后的真实路径） |
+> | `com.transferwise.android` | `US` | Android（Wise 转账；App 自己做 DNS 解析，域名规则拦不住纯 IP 连接） |
+> | `com.twitter.android` / `com.squareup.cash` / `net.quetta.browser ` | `US` | Android（X / Cash App / Quetta 浏览器；末项原始值末尾带空格，精确进程名匹配不会命中，待确认） |
 >
 > - **桌面端用路径正则而不是进程名**：Claude / ChatGPT / Antigravity 都是 Electron，真正建连的常是 `Xxx Helper`（network service）子进程，进程名还会被 macOS 截到 16 字符，精确匹配必漏。
 > - **`claude` CLI 用路径正则而非精确路径**：Homebrew Cask 安装的 `/opt/homebrew/bin/claude` 是软链接，macOS 内核 `proc_pidpath` 拿到的是 `/opt/homebrew/Caskroom/claude-code@latest/<版本>/claude`，精确写 `/opt/homebrew/bin/claude` 会永远失配。用正则同时兜住软链接目标与直接安装路径，配合窄 TUN 为绕过 shell 守卫的调用兜底。
