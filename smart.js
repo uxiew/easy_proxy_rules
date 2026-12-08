@@ -158,6 +158,9 @@ const DEFAULT_CONFIG = {
     // 组内顺序即规则注入顺序；跨组顺序按这里书写的组顺序拼接。
     processes: {
       '住宅出口': [
+        // linux.do 相关
+        'com.github.lingyan000.fluxdo',
+
         'com.whatsapp',
         'com.talkatone.android',
         'com.openai.chatgpt',

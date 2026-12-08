@@ -3,9 +3,9 @@
  * ================================================================
  * 由 build-flclash.js 自动生成 —— 请勿手改，改 smart.js 后重新构建
  *
- * 构建时间    : 2026-12-05 19:00:37
- * 源文件      : smart.js  sha256:26d3ed11ad77  3155 行 / 157938 字节
- * 源码提交    : 84f3587
+ * 构建时间    : 2026-12-08 17:37:08
+ * 源文件      : smart.js  sha256:8d391743d846  3158 行 / 158006 字节
+ * 源码提交    : 3da6adb
  * 构建命令    : node build-flclash.js
  * 住宅节点    : （未配置）AI 走 AI 组
  *
@@ -81,6 +81,7 @@ const USER_CONFIG = {
 //     ],
 //     "processes": {
 //       "住宅出口": [
+//         "com.github.lingyan000.fluxdo",
 //         "com.whatsapp",
 //         "com.talkatone.android",
 //         "com.openai.chatgpt",
@@ -396,6 +397,9 @@ const DEFAULT_CONFIG = {
     // 组内顺序即规则注入顺序；跨组顺序按这里书写的组顺序拼接。
     processes: {
       '住宅出口': [
+        // linux.do 相关
+        'com.github.lingyan000.fluxdo',
+
         'com.whatsapp',
         'com.talkatone.android',
         'com.openai.chatgpt',

@@ -1,0 +1,29 @@
+{
+ "ok": [
+  {
+   "n": "🇷🇺RU - udptoos.com",
+   "ms": 2161
+  },
+  {
+   "n": "🇺🇸US - udptoos.com",
+   "ms": 2397
+  },
+  {
+   "n": "🇷🇺RU - udptoos.com #2",
+   "ms": 2831
+  },
+  {
+   "n": "🇰🇷KR - udptoos.com",
+   "ms": 3430
+  },
+  {
+   "n": "🇩🇪DE - udptoos.com #2",
+   "ms": 4812
+  }
+ ],
+ "fail": [
+  "🇫🇮FI - udptoos.com",
+  "🇹🇭TH - udptoos.com",
+  "🇩🇪DE - udptoos.com"
+ ]
+}

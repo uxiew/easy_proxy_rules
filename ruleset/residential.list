@@ -20,6 +20,9 @@ DOMAIN-SUFFIX,amazon.com
 # 按需添加，例如：
 # DOMAIN-SUFFIX,coinbase.com
 # DOMAIN-SUFFIX,binance.com
+DOMAIN-SUFFIX,linux.do
+
+
 
 # --- 语音 / VoIP（账号绑地区，怕共享 IP）---
 # Talkatone：号码与账号绑美国 IP，信令走住宅最稳。
