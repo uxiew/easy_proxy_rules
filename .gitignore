@@ -16,3 +16,10 @@ claude-guard/.exit-ip.log
 
 # DoH 覆写工具的备份：含 Clash Party 真实订阅/节点配置，不进仓库
 backups/
+
+# 本地实测产物：订阅原文、可用节点清单、探针脚本与 GeoIP 数据库
+# 含真实节点地址，且 GeoIP 二进制 1.5MB，不进仓库
+.nodeprobe/
+
+# 工作区记忆：含真实出口 IP、设备 ID 与本地运维细节
+.workbuddy/memory/
