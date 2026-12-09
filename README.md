@@ -133,6 +133,12 @@ node scripts/scan-sensitive.mjs --all  # 手动全量扫描防泄漏
 node --experimental-strip-types scripts/check-artifact-sync.ts  # 产物与源码指纹是否同步
 bun scripts/check-groups.ts --profile <订阅.yaml>   # 加订阅前自查：组环 / 悬空引用 / 空组
 bun scripts/pf-killswitch.ts render               # 代理崩溃断网兜底（见 fail-closed.md）
+bun scripts/clear-system-proxy.ts --check         # 只读检查：区分死代理 / 在用代理
+bun scripts/clear-system-proxy.ts                 # 智能修复：只关死代理，保留在用的
+bun scripts/clear-system-proxy.ts --daemon        # 常驻守护：每 30s 自动检测+修复
+bun scripts/clear-system-proxy.ts --force         # 无条件全清（不判断端口监听）
+bun scripts/quit-clash-party.ts --check           # 只读检查 Clash Party 四层退出状态
+bun scripts/quit-clash-party.ts                   # 完全退出 Clash Party 并清理出口
 ```
 
 改完代码的标准流程（**少一步就等于没生效**，见 [known-issues §9](docs/known-issues.md)）：

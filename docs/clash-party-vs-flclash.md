@@ -126,3 +126,63 @@ node -e '
 ruby -rjson -ryaml -e 'File.write("cfg.yaml", YAML.dump(JSON.parse(File.read("out.json"))))'
 /tmp/mihomo-test -t -d /tmp/mihomo-home -f cfg.yaml
 ```
+
+## 7. 完全退出 Clash Party / 试用其他代理软件的操作顺序（2026-12-09 实测）
+
+按这个顺序做，可以在 **Clash Party / FlClash / Anycast / Astrill / Tailscale 多客户端共存**时
+把冲突降到最低。核心原则：**一次只让一个软件持有系统出口，其余退出或降级为不写系统代理**。
+
+### 7.1 先确认当前是谁在占出口
+
+```bash
+# 谁在监听代理端口（有输出 = 有软件在提供代理）
+lsof -nP -iTCP -sTCP:LISTEN | grep -E ':(7890|7891|7892|7865|7867|1053)\b'
+
+# 系统代理指向哪里
+scutil --proxy | grep -E 'Enable|Server|Port'
+
+# TUN 是不是还活着（窄 TUN 的 fake-ip 路由）
+ifconfig | grep '^utun1500:'
+netstat -rn -f inet | grep '198.18.0.1.*utun1500' | wc -l
+```
+
+### 7.2 完全退出 Clash Party（四层，缺一层就可能残留）
+
+**一键脚本**（推荐，含检查模式）：
+
+```bash
+bun scripts/quit-clash-party.ts --check   # 只读：列出还活着的 GUI / TUN / helper / 系统代理
+bun scripts/quit-clash-party.ts           # 优雅退出：AppleScript quit → 残留 pkill → 清系统代理
+bun scripts/quit-clash-party.ts --force   # 强制：跳过 quit，直接 pkill + 清理（GUI 卡死时用）
+```
+
+脚本会自动做 1/3 层（GUI + 系统代理），并把 2/4 层里**需要 sudo** 的命令打印出来让你复制到真实终端执行
+（脚本内无 sudo 权限，不会假装成功）。下面表格是脚本每一步的手动等价命令，便于理解或排障：
+
+| 层 | 操作 | 说明 |
+| --- | --- | --- |
+| 1. GUI 与辅助进程 | `osascript -e 'quit app "Clash Party"'`；残留则 `pkill -f 'Clash Party.app'` | 主进程 + Helper + Renderer 共 4 个 |
+| 2. TUN 接口 | 退出后 `ifconfig utun1500` 应消失；若还在，用 `sudo ifconfig utun1500 down` | 窄 TUN 不清理会让流量继续被劫持 |
+| 3. 系统代理残留 | `bun scripts/clear-system-proxy.ts --check` 再 `--force` | 退出动作可能来不及清代理；`--force` 无视监听全清 |
+| 4. root helper | `sudo launchctl bootout system/party.mihomo.helper` | **必须 sudo**，普通权限做不到；不卸则它仍会在被再次触发时写回代理 |
+
+验证退出干净：`launchctl print system \| grep party.mihomo.helper` 无输出、
+`lsof -nP -iTCP:7890 -sTCP:LISTEN` 为空、`ifconfig utun1500` 报 `no such interface`。
+
+### 7.3 试其他代理软件时的防冲突规则
+
+- **FlClash**：先用 `bun scripts/clear-system-proxy.ts --check` 确认无死代理残留再启动。
+  FlClash 走 7890 时会自己开监听——守护脚本识别到"端口有监听"会**保留**，不会误伤。
+  但按第 5 节结论，换过去会丢掉 7865 住宅出口 / 路径正则 / 窄 TUN。
+- **Anycast（`network.los.aa`）**：它用 Network Extension（`network.los.aa.tunnel`）。
+  NE 类客户端和 TUN 类客户端不要同时持有 default 路由；二选一。
+- **Astrill**：本机是 Apple Silicon，其 `Astrill.kext` 为 x86_64 单架构、无法加载，
+  GUI 会假显示 "ON" 但无隧道——**不是与其他代理冲突**，是架构不兼容，换客户端解决不了。
+- **Tailscale**：它是 NE 也管 DNS（`100.100.100.100`），与其他代理共存时 DNS 优先级可能打架；
+  验证 `scutil --dns` 里 resolver 顺序是否符合预期。
+
+### 7.4 开着守护脚本切换最省事
+
+`bun scripts/clear-system-proxy.ts --daemon` 常驻时，切换过程里出现的死代理会在 30 秒内被自动清掉；
+一旦新软件在端口上真正开始监听，同一端口的代理会被识别为"在用"并保留。
+注意守护脚本**不管 TUN / NE 的路由冲突**，那部分只能靠 7.2 / 7.3 的人工顺序保证。

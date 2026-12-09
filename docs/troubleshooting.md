@@ -612,3 +612,97 @@ curl -s --unix-socket "$SOCK" http://127.0.0.1/configs | python3 -c "import sys,
 **顺带记一个不是 bug 的同类报错**：`getaddrinfo ENOTFOUND dingyue.aweijll.gq` 是订阅域名
 NXDOMAIN（`.gq` 免费域名被回收的典型表现，权威直接返回 Status 3）。内核、DNS、PF 都无关，
 只能找机场要新链接——本地怎么改都拉不下来。
+
+## 坑 34 · 窄 TUN 模式下系统代理被写回死端口，所有走系统代理的 App 全断
+
+**症状**：GeminiLocal、Cue 之类的桌面 App 打不开或一直转圈，但 Chrome、终端 `curl` 正常；
+`scutil --proxy` 显示 HTTP/HTTPS/SOCKS 三项全开指向 `127.0.0.1:7890`，而 `lsof -iTCP:7890 -sTCP:LISTEN`
+**没有任何监听**——代理是开着的黑洞。
+
+**为什么清了还会回来**：Clash Party 的 helper 收到 `/global` 请求时会对**全部**网络服务执行
+`networksetup -setwebproxystate ... on`，日志原文 `Received global proxy settings: {127.0.0.1 7890 ...}` →
+`Successfully set global proxy for all services`。它不是一次性设置：客户端重启、切模式
+（系统代理 ↔ TUN）、更新订阅都会重写。实测 14:29 那次是「关」，15:36 那次是「开」，
+中间并没有人工干预。
+
+**为什么窄 TUN 不需要它**：窄 TUN（`tun.route-address` 显式列出 Google 等 IP 段）只接管白名单
+网段，默认路由仍走 `en0` `192.168.31.1`。系统代理既非必需，又会抢先接管那些**不走 TUN** 的
+App 的流量——它们连到 7890 这个没有监听的端口，直接断。
+
+**一键清理**：
+```bash
+# 一行命令（贴终端）
+for s in $(networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*'); do networksetup -setwebproxystate "$s" off; networksetup -setsecurewebproxystate "$s" off; networksetup -setsocksfirewallproxystate "$s" off; done
+```
+```bash
+# 或仓库脚本（幂等，支持只读检查）
+bun scripts/clear-system-proxy.ts --check   # 只看不改
+bun scripts/clear-system-proxy.ts           # 清理全部 7 个服务
+```
+脚本也支持 `tsx` / `node --experimental-strip-types` 运行。它遍历 `networksetup -listallnetworkservices`
+里所有**启用**的服务（跳过带 `*` 的禁用项），依次关闭 HTTP / HTTPS / SOCKS 三项，并回读确认。
+
+**验证**：`scutil --proxy` 三行 `Enable : 0`；`lsof -iTCP:7890` 为空也不再有影响；
+`curl https://www.gstatic.com/generate_204` 返回 204。
+
+**复发处置**：把上面的脚本或一行命令存成 shell alias，发现 App 又打不开时先跑 `--check`。
+根治要么让 Clash Party 停在 TUN 模式且不再切模式，要么在 helper 侧禁用其系统代理写入
+（改 helper 配置属系统级改动，需 sudo，谨慎）。
+
+**顺带记同一次排查里的另一个坑**：App「没生效」未必是网络问题，也可能是规则把它的进程钉死在
+失效出口。`work/config.yaml` 里 `PROCESS-PATH-REGEX,^/Applications/Cue\.app/,US`、`PROCESS-NAME,ai.manus.agents,US`、
+`PROCESS-PATH-REGEX,^/Applications/GeminiLocal\.app/,🏠IP-US-AT&T` 三条曾把这两个 App 的流量
+全送进超时节点；Cue 访问 `api.manus.im` 连续 i/o timeout，而同时间 Chrome 走 `AI[大阪]` 正常。
+判据是 `core-*.log` 里有没有 `(match ProcessPathRegex/...) using <组名>` 且伴随 `context deadline exceeded`。
+修法是改 `override/*.yaml` 的 `appProxy.processes`（源头）+ 热重载，而不是只改运行时 `work/config.yaml`
+——后者会在下次订阅更新时被覆盖。节点失效需原地同名替换 + 顶层 `+proxies:` 覆盖持久化。
+
+### 防复发：智能检测 + 定时守护（2026-12-09）
+
+`scripts/clear-system-proxy.ts` 已升级为**智能版**：不再无条件全清，而是逐个检查
+`networksetup -get{web,secureweb,socksfirewall}proxy` 拿到的 `Server:Port`，用
+`lsof -nP -iTCP:<port> -sTCP:LISTEN` 判断该端口**有没有进程在监听**：
+
+- 无监听 = 死代理 → 关闭（典型 Clash Party 写回的 7890）
+- 有监听 = 在用代理（FlClash / Anycast 等）→ **保留，不误伤**
+- `--force` 才回到无条件全清（等价于上面的一行命令）
+
+因此脚本可以在多个代理客户端共存的环境里安全反复运行。三个模式：
+
+```bash
+bun scripts/clear-system-proxy.ts --check    # 只读：列出每项 [死代理] / [在用]
+bun scripts/clear-system-proxy.ts            # 智能修复：只关死代理
+bun scripts/clear-system-proxy.ts --daemon   # 常驻守护，每 30s 一次（--interval N 改间隔）
+```
+
+**清理不需要重启任何东西**：`networksetup` 即时生效，Clash Party / Tailscale 进程都不用动；
+反而重启 Clash Party 会让 helper 重新写回死代理。
+
+**开机自启（可选）**：仓库里附了 `scripts/local.clear-system-proxy.plist`（StartInterval 30s + RunAtLoad），
+在本机终端执行：
+
+```bash
+cp scripts/local.clear-system-proxy.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.clear-system-proxy.plist
+launchctl print gui/$(id -u)/local.clear-system-proxy   # 确认 state = running
+```
+
+日志在 `~/Library/Logs/clear-system-proxy{,.err}.log`。卸载：
+`launchctl bootout gui/$(id -u)/local.clear-system-proxy` 再删 plist。
+> 注：自动化沙箱内 `launchctl bootstrap` 会报 `Bootstrap failed: 5: Input/output error`，
+> 这是环境限制而非 plist 问题（`plutil -lint` 通过）。需要在真实用户会话终端里加载。
+> 不方便装 launchd 时，直接开一个终端跑 `--daemon` 效果相同。
+
+### 失效美国节点清理（2026-12-09 23:13）
+
+实测记录的美国出口节点里，只有 `🏠IP-US-AT&T`（`disp.oxylabs.io:8001`，动态轮换池）可用；
+另两个已失效并从配置中**彻底删除**（节点定义 + 组引用 + override 源）：
+
+- `🏠IP-UR-US`（`06h057…bringyour.com:7155`）：静态域名，公网 DNS 解到 `65.49.70.92`，
+  但国内直连被墙（坑 32：TCP 通、CONNECT 中止），经 `前置-亚洲` 链 mihomo delay 仍失败。
+- `🏠US-Noble`（`gw.nobleproxy.com:27864`）：delay 测试 504 Timeout。
+
+保留的 `直连-美国2` 已原地指向 AT&T（socks5 + `dialer-proxy: 前置-亚洲`），
+`override/*.yaml` 顶层 `+proxies:` 同名覆盖保证订阅更新后不复原。
+清理后热重载 HTTP 204，`/proxies` 里两失效节点已消失，`直连-美国2` delay 493ms/200。
+注意 AT&T 是**动态轮换 IP**，不是静态出口；需要固定 IP 时要服务商给的静态地址/凭据。

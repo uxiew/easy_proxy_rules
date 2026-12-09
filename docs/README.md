@@ -13,9 +13,10 @@
 | 想配多台住宅 IP、让指定 IP 挂了只阻断不换 IP | [配置项详解](configuration.md) 的「多台住宅 IP」 |
 | 搞清楚 7890 / 7865 的区别、有哪些组 | [端口、分组与文件结构](architecture.md) |
 | 解决「规则写对了但 App 一直转圈」 | [流量怎么进内核](traffic-entry.md) |
+| 清除窄 TUN 下被写回的死系统代理、防多个代理客户端冲突 | 仓库根 `bun scripts/clear-system-proxy.ts [--check\|--daemon]`（见 [踩过的坑 34](troubleshooting.md#坑-34--窄-tun-模式下系统代理被写回死端口所有走系统代理的-app-全断)） |
 | 配 Claude Code、桌面与移动端防漏防封清单 | [客户端接入与防封注意事项](clients.md) |
 | 代理崩了会不会漏真实 IP、要不要上 kill switch | [崩溃时的断网兜底](fail-closed.md) |
-| 想把 Clash Party 换成 FlClash，先看能不能过现有配置 | [Clash Party vs FlClash](clash-party-vs-flclash.md) |
+| 想把 Clash Party 换成 FlClash；或要完全退出/试用其他代理软件（含一键退出脚本 `quit-clash-party.ts`） | [Clash Party vs FlClash](clash-party-vs-flclash.md)（§7 退出与迁移顺序） |
 | 生成手机覆写、理解构建期自检 | [FlClash 与构建产物](flclash.md) |
 | 确认某条规则到底命中了什么 | [验证分流是否生效](verification.md) |
 | 排查报错、换订阅后的怪现象 | [踩过的坑](troubleshooting.md) |
