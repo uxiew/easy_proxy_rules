@@ -12,6 +12,8 @@ DOMAIN-SUFFIX,qq.com
 DOMAIN-SUFFIX,163.com
 DOMAIN-SUFFIX,taobao.com
 DOMAIN-SUFFIX,jd.com
+# IP 查询工具站：直连 200，机场出口 TLS 握手被切（SSL_ERROR_SYSCALL）
+DOMAIN-SUFFIX,ip.net.coffee
 # 所有 .cn 结尾
 DOMAIN-SUFFIX,cn
 # 苹果中国服务
