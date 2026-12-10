@@ -303,6 +303,8 @@ const MIN_ENTRIES = {
 const REGION_INFO = require('./smart.js').REGION_GROUPS || {};
 const DECLARED_REGIONS = Object.keys(REGION_INFO.declared || {});
 const CANONICAL_ORDER = Array.isArray(REGION_INFO.order) ? REGION_INFO.order : [];
+const EXCLUDED_BY_TARGET = REGION_INFO.excludedByTarget || {};
+const OMIT_OTHERS_TARGETS = new Set(REGION_INFO.omitOthersTargets || []);
 const OTHERS_GROUP = REGION_INFO.othersGroup || '';
 if (!DECLARED_REGIONS.length) {
   console.error(
@@ -558,10 +560,18 @@ function inspect(text, options) {
     //      declared / order 查漏与查乱，才能发现「有人把地区从 targets 删了」这类漂移。
     //   2) 用户主动覆盖：用本次生效的 targets 作期望。此时「少几个地区」是用户的选择
     //      （例如只要 JP/US 保账号地域稳定），拿默认 order 去比对会误报。
-    const effectiveOrder = regionOverridden ? (runtimeRegion.targets[name] || []) : CANONICAL_ORDER;
-    const coverageKeys = regionOverridden ? effectiveOrder : DECLARED_REGIONS;
+    const targetExcluded = new Set(regionOverridden ? [] : (EXCLUDED_BY_TARGET[name] || []));
+    const defaultOrderForTarget = CANONICAL_ORDER.filter((k) => !targetExcluded.has(k));
+    const defaultCoverageForTarget = DECLARED_REGIONS.filter((k) => !targetExcluded.has(k));
+    const effectiveOrder = regionOverridden ? (runtimeRegion.targets[name] || []) : defaultOrderForTarget;
+    const coverageKeys = regionOverridden ? effectiveOrder : defaultCoverageForTarget;
     const missing = coverageKeys.filter((k) => nameSet.has(k) && !members.includes(k));
     if (missing.length) problems.push(`${name} 未覆盖地区组：${missing.join(', ')}（出口会在国家之间漂移）`);
+    for (const banned of targetExcluded) {
+      if (members.includes(banned)) {
+        problems.push(`${name} 组不应包含受限地区「${banned}」（会导致 AI 接口 403）`);
+      }
+    }
     // ⚠️ 默认路径不能拿 group.proxies 或 targets 当期望值：那样断言恒不报错，
     //    顺序被改乱也查不出来（实测漏拦过）。
     const expectOrder = effectiveOrder.filter((k) => nameSet.has(k));
@@ -575,8 +585,40 @@ function inspect(text, options) {
     const effectiveOthers = regionOverridden ? runtimeRegion.othersGroup : OTHERS_GROUP;
     if (effectiveOthers) {
       const ot = members.indexOf(effectiveOthers);
-      if (ot >= 0 && ot !== members.length - 1) {
+      if (OMIT_OTHERS_TARGETS.has(name) && !regionOverridden) {
+        if (ot >= 0) {
+          problems.push(`${name} 组不应包含兜底组 ${effectiveOthers}（防回退到俄罗斯等受限地区）`);
+        }
+      } else if (ot >= 0 && ot !== members.length - 1) {
         problems.push(`${name} 里的 ${effectiveOthers} 不在最后一位（会抢占地区组）`);
+      }
+    }
+  }
+
+  // 零双 IP 断言：住宅启用时，所有 aiStrict 服务的主站、安装包、静态 CDN 与遥测脚本均须命中住宅出口
+  if (residential && !options.expectNoResidential) {
+    const zeroDualIpDomains = [
+      'claude.ai',
+      'api.anthropic.com',
+      'downloads.claude.ai',
+      'challenges.cloudflare.com',
+      'chatgpt.com',
+      'oaistatic.com',
+      'openaicom.imgix.net',
+      'cursor.com',
+      'downloads.cursor.com',
+      'cursor-cdn.com',
+      'poe.com',
+      'poecdn.net',
+      'www.datadoghq-browser-agent.com',
+      'browser.sentry-cdn.com',
+    ];
+    for (const domain of zeroDualIpDomains) {
+      const hit = firstHit(rules, sets, domain);
+      if (!hit || hit.policy !== '住宅出口') {
+        problems.push(
+          `双 IP 风险：${domain} 未命中「住宅出口」（当前落点：${hit ? hit.policy : '无'}）`,
+        );
       }
     }
   }

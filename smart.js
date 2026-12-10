@@ -119,17 +119,17 @@ const DEFAULT_CONFIG = {
       //   false          一个字都不碰（连 residential.nodes 也不自动补 dialer-proxy）
       inject: true,
       allowHttp: true, // override 时是否也改写 type: http 的节点（v1.19.32 实测可通）
-      // 只放多字 / 带国名的关键词：单字会误中（「日」→ 尼日利亚，「MY」→ Myanmar）
+      // 只放多字 / 带国名的关键词，英文二字码用 Go RE2 兼容的字母边界，防子串误中（如 VUKR/NeaRoute/Scaleblade）
       filter: [
-        '日本|JP|Japan|🇯🇵|東京|东京|大阪|埼玉|川崎|横浜|名古屋',
-        '港|HK|Hong|🇭🇰',
-        '台|TW|Tai|🇹🇼',
-        '韩|韓|首|爾|春川|🇰🇷|KR|Korea',
-        '新加坡|SG|坡|狮城|🇸🇬|Singapore',
-        '越南|VN|Viet|🇻🇳',
-        '马来|Malaysia|🇲🇾', // 不要写 MY：会误中 Myanmar（缅甸）
-        '泰国|TH|Thai|🇹🇭',
-        '菲律宾|PH|Philippin|🇵🇭',
+        '日本|(?:^|[^A-Za-z])(?:JP|JPN|Japan|Tokyo|Osaka)(?:[^A-Za-z]|$)|🇯🇵|東京|东京|大阪|埼玉|川崎|横浜|横滨|名古屋',
+        '港|(?:^|[^A-Za-z])(?:HK|HKG)(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])Hong|🇭🇰',
+        '台湾|台灣|台北|台中|台南|高雄|(?:^|[^仙台])台|(?:^|[^A-Za-z])(?:TW|Taiwan|Taipei)(?:[^A-Za-z]|$)|🇹🇼',
+        '韩国|韓國|韩|韓|首尔|首爾|仁川|春川|釜山|🇰🇷|(?:^|[^A-Za-z])(?:KR|KOR|Korea|Seoul)(?:[^A-Za-z]|$)',
+        '新加坡|狮城|獅城|(?:^|[^A-Za-z])(?:SG|SGP|Singapore)(?:[^A-Za-z]|$)|🇸🇬',
+        '越南|(?:^|[^A-Za-z])(?:VN|Viet|Vietnam)(?:[^A-Za-z]|$)|🇻🇳',
+        '马来|吉隆坡|Malaysia|🇲🇾', // 不要写 MY：会误中 Myanmar（缅甸）；不要写单字「坡」
+        '泰国|(?:^|[^A-Za-z])(?:TH|Thai|Thailand)(?:[^A-Za-z]|$)|🇹🇭',
+        '菲律宾|(?:^|[^A-Za-z])(?:PH|Philippines)(?:[^A-Za-z]|$)|🇵🇭',
       ].join('|'),
     },
   },
@@ -216,15 +216,10 @@ const DEFAULT_CONFIG = {
   },
 
   // ------------------------------------------------------------
-  // AI 静态资源 / 安装包 → 机场（不烧住宅流量）
-  // 只挪「静态 + 安装包 + 图片 CDN」；主站不能动，*usercontent.com 和人机验证也不能动
+  // AI 静态资源 / 安装包 → 机场（默认为空：静态住宅无限流量时一律走住宅出口，彻底杜绝双 IP 现象）
+  // 仅当住宅按 GB 严苛计费且可接受静态 CDN 与主站不同出口时，才在 x-smart 按需追加
   // ------------------------------------------------------------
-  aiStaticToAI: [
-    'DOMAIN-SUFFIX,oaistatic.com', // ChatGPT 前端资源
-    'DOMAIN-SUFFIX,downloads.claude.ai', // Claude 桌面端安装包
-    'DOMAIN-SUFFIX,downloads.cursor.com', // Cursor 安装包
-    'DOMAIN-SUFFIX,openaicom.imgix.net', // OpenAI 图片 CDN
-  ],
+  aiStaticToAI: [],
 
   // ------------------------------------------------------------
   // 窄 TUN：只把 Google 网段塞进内核
@@ -267,7 +262,8 @@ const DEFAULT_CONFIG = {
     enabled: true,
     targets: {
       AUTO: ['JP', 'SG', 'KR', 'HK', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU'],
-      AI: ['JP', 'SG', 'KR', 'HK', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU'],
+      // AI 组默认剔除 HK（OpenAI / Claude / Gemini 等限制服务区，落入即触发 403）
+      AI: ['JP', 'SG', 'KR', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU'],
     },
     othersGroup: 'OT', // 只收没单列的国家，永远排最后；'' = 不留逃生口
     interval: 120,
@@ -458,7 +454,7 @@ const directSSHIPs = [
 // 所有带 filter 的组统一把这个正则并进 exclude-filter，把它们从自动收编里剔掉。
 // 手动 select 不受影响（想看剩余流量还能在面板里点）。
 const INFO_NODE_PATTERN =
-  '套餐|剩余|到期|已用|重置|流量|官网|续费|地址|更新订阅|过期|有效|客户|下载|不显示|电报|频道|工单|建议|卡顿|试用|公告|维护|客服|网址|ㅤ';
+  '套餐|剩余|到期|已用|重置|流量|官网|续费|地址|更新订阅|过期|有效|客户|下载|不显示|电报|频道|工单|建议|卡顿|试用|公告|维护|客服|网址|禁止|订阅托管|激活订阅|超时请|ㅤ';
 
 // ===========住宅出口：这次到底建不建=========
 // 「有没有家宽」没法靠猜：建组和写规则是静态的，而住宅节点来自覆写 YAML。
@@ -672,79 +668,92 @@ const smartGroups = {
     icon: 'https://testingcf.jsdelivr.net/gh/Orz-3/mini@master/Color/Pornhub.png',
   },
   TW: {
-    filter: '台|TW|Tai|🇹🇼',
+    // 避免裸写 Tai（大小写不敏感下误中 Britain/contain）与仙台
+    filter:
+      '台湾|台灣|台北|台中|台南|高雄|(?:^|[^仙台])台|(?:^|[^A-Za-z])(?:TW|Taiwan|Taipei)(?:[^A-Za-z]|$)|🇹🇼',
     icon: `${CDN_BASE}/uxiew/easy_proxy_rules@main/assets/cn.svg`,
   },
   HK: {
-    filter: '港|HK|Hong|🇭🇰',
+    filter: '港|(?:^|[^A-Za-z])(?:HK|HKG)(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])Hong|🇭🇰',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/hk.svg`,
   },
   JP: {
-    // ⚠️ 只用多字关键词，不要放单字「日」「東」「东」：
-    //   [东帝汶]（东）、[尼日利亚]（日）、🇦🇶[到期: 2027年xx月xx日]（日）都会被单字误收，
-    //   换订阅实测踩坑：前置组一度收进东帝汶+尼日利亚+到期信息节点。
-    filter: '日本|JP|Japan|🇯🇵|東京|东京|大阪|埼玉|川崎|横浜|名古屋',
+    // ⚠️ 只用多字关键词，不要放单字「日」「東」「东」；英文缩写加字母边界
+    filter:
+      '日本|(?:^|[^A-Za-z])(?:JP|JPN|Japan|Tokyo|Osaka)(?:[^A-Za-z]|$)|🇯🇵|東京|东京|大阪|埼玉|川崎|横浜|横滨|名古屋',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/jp.svg`,
   },
   KR: {
-    filter: '韩|韓|首|爾|春川|🇰🇷|KR|Korea',
+    filter:
+      '韩国|韓國|韩|韓|首尔|首爾|仁川|春川|釜山|🇰🇷|(?:^|[^A-Za-z])(?:KR|KOR|Korea|Seoul)(?:[^A-Za-z]|$)',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/kr.svg`,
   },
   SG: {
     // ⚠️ 不要放单字「坡」：马来西亚节点常写「吉隆坡」，会被误收进新加坡组。
-    //    2026-11-10 起 SG 组要做「优先于韩国」的地区组，误收的后果比原来严重得多
-    //    （吉隆坡节点会被当成新加坡、优先于 KR 被选中），所以只用多字/全称关键词。
-    filter: '新加坡|狮城|SG|Singapore|🇸🇬',
+    filter: '新加坡|狮城|獅城|(?:^|[^A-Za-z])(?:SG|SGP|Singapore)(?:[^A-Za-z]|$)|🇸🇬',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/sg.svg`,
   },
   US: {
     type: 'url-test',
     tolerance: 100,
-    filter: 'US|美|🇺🇸|States|American|洛杉',
-    'exclude-filter': '日|俄|韩', // 直接写字符串即可
+    filter:
+      '(?:^|[^A-Za-z])(?:US|USA|States|America|American)(?:[^A-Za-z]|$)|美国|美國|美|🇺🇸|洛杉|圣何塞|聖荷西|西雅图|芝加哥|纽约|达拉斯|硅谷',
+    'exclude-filter': '日|俄|韩|南美|拉美',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/us.svg`,
   },
   UK: {
-    filter: 'UK|英|🇬🇧|Kingdom|Britain|British|England',
+    // 边界隔离防 VUKR（韩国线路代号）误进英国组，防「精英」误匹配单字「英」
+    filter:
+      '(?:^|[^A-Za-z])(?:UK|GBR|Kingdom|Britain|British|England|London)(?:[^A-Za-z]|$)|英国|英國|英格兰|伦敦|倫敦|(?:^|[^精])英|🇬🇧',
     type: 'url-test',
     icon: `${CDN_BASE}/uxiew/easy_proxy_rules@main/assets/uk.svg`,
   },
   FR: {
-    filter: 'FR|法国|🇫🇷',
+    filter: '(?:^|[^A-Za-z])(?:FR|FRA|France|Paris)(?:[^A-Za-z]|$)|法国|法國|巴黎|🇫🇷',
     type: 'url-test',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/fr.svg`,
   },
   DE: {
-    filter: 'DE|柏|德国|🇩🇪|Germany',
+    // 防 Scaleblade / Node 命中裸 DE，防「都柏林」（爱尔兰）命中「柏林」
+    filter:
+      '(?:^|[^A-Za-z])(?:DE|DEU|Germany|Frankfurt|Berlin)(?:[^A-Za-z]|$)|德国|德國|法兰克福|法蘭克福|(?:^|[^都])柏林|🇩🇪',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/de.svg`,
   },
   CA: {
-    filter: 'CA|柏|加拿大|🇨🇦|Canada',
+    // 移除误拷贝的「柏」，边界隔离防 Scaleblade 误进加拿大组
+    filter:
+      '(?:^|[^A-Za-z])(?:CA|CAN|Canada|Toronto|Vancouver|Montreal)(?:[^A-Za-z]|$)|加拿大|多伦多|多倫多|温哥华|溫哥華|蒙特利尔|🇨🇦',
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/ca.svg`,
   },
   EU: {
-    filter:
-      '时|🇧🇪|丹|🇩🇰|希|🇬🇷|爱|🇮🇪|荷兰|NL|🇳🇱|意|🇮🇹|卢森|葡|🇵🇹|西班|🇪🇸|奥地利|🇦🇹|芬|🇫🇮|瑞典|🇸🇪|RO|罗马尼亚‌|🇷🇴‌',
+    // 移除单字「时/丹/爱/意」与末尾零宽字符 U+200C，边界隔离 NL/RO 防 NeaRoute 误进欧洲组
+    filter: [
+      '欧洲|歐洲|欧盟|歐盟|🇪🇺',
+      '比利时|比利時|🇧🇪',
+      '丹麦|丹麥|哥本哈根|🇩🇰',
+      '希腊|希臘|🇬🇷',
+      '爱尔兰|愛爾蘭|都柏林|🇮🇪',
+      '荷兰|荷蘭|阿姆斯特丹|(?:^|[^A-Za-z])NL(?:[^A-Za-z]|$)|Netherlands|🇳🇱',
+      '意大利|米兰|米蘭|罗马|羅馬|🇮🇹',
+      '卢森堡|盧森堡|🇱🇺',
+      '葡萄牙|里斯本|🇵🇹',
+      '西班牙|马德里|馬德里|🇪🇸',
+      '奥地利|奧地利|维也纳|維也納|🇦🇹',
+      '芬兰|芬蘭|赫尔辛基|🇫🇮',
+      '瑞典|斯德哥尔摩|🇸🇪',
+      '挪威|奥斯陆|🇳🇴',
+      '瑞士|苏黎世|苏黎士|🇨🇭',
+      '波兰|波蘭|华沙|🇵🇱',
+      '捷克|布拉格|🇨🇿',
+      '匈牙利|布达佩斯|🇭🇺',
+      '罗马尼亚|羅馬尼亞|(?:^|[^A-Za-z])RO(?:[^A-Za-z]|$)|Romania|🇷🇴',
+    ].join('|'),
     proxies: ['DE', 'FR'],
     icon: `${CDN_BASE}/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/flags/eu.svg`,
   },
 };
 
 // ---------- 地区组元数据（构建自检的唯一来源，别再在别处手抄一份） ----------
-// 必须取快照放在 applyRegionPriority() **之前** —— 它会把 AUTO 的 filter 置空、
-// 并新建一个 filter 为 '.*' 的 OT 组，两者都不该被当成地区组。
-//
-// 为什么要单独声明一份 ORDER，而不是让构建自检直接读 regionPriority.targets：
-//   targets 是「可被 x-smart 覆盖的运行配置」，拿它当期望值会让断言变成自证循环 ——
-//   有人把地区顺序改乱时，期望值跟着改乱，断言恒不报错（实测漏拦）。
-//   ORDER 是独立的规范顺序，**故意**与 targets 分开：想调顺序就得同时改 ORDER，
-//   改动因此变成显式动作，而不是顺手改坏配置却没人发现。
-//   只在 DEFAULT_CONFIG 层面要求一致；用户用 x-smart 覆盖 targets 不受构建期约束。
-//
-// declared 的判定标准是「smartGroups 里带 filter、且自身不是 targets 的键」。
-// ⚠️ 也不要改成「所有带 filter 的组都算地区组」：OT 是运行期新建的（filter '.*'），
-//    它是兜底组而不是地区档位，按那条标准会把自己当成漏覆盖的地区。
-//    NSFW 虽然是 fallback，但成员写死 JP/TW/KR/US/DE 且没有 filter，不会被误收。
 const REGION_GROUPS = (function () {
   const rp = DEFAULT_CONFIG.regionPriority || {};
   const targets = rp.targets || {};
@@ -758,21 +767,16 @@ const REGION_GROUPS = (function () {
     declared,
     // 规范国家顺序（越靠前越优先）。必须覆盖 declared 里的每一个地区组。
     order: ['JP', 'SG', 'KR', 'HK', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU'],
+    // 按目标组显式排除的受限地区（AI 组剔除 HK，且不追加可能含俄罗斯节点的 OT 组）
+    excludedByTarget: { AI: ['HK'] },
+    omitOthersTargets: ['AI'],
     targets,
     othersGroup: rp.othersGroup || '',
   };
 })();
 
-// 原始 smartGroups 快照：applyRegionPriority() 会就地改写 AUTO / AI 并新建 OT，
-// 所以每次 main() 都得先从这里还原，才能按**本次合并后的**配置重新应用。
-// 没有这份快照时，x-smart.regionPriority 的覆盖会被模块加载时那次改写吃掉（实测全无效）。
 const SMART_GROUPS_BASE = JSON.parse(JSON.stringify(smartGroups));
 
-// ---------- 地区优先：把 AUTO / AI 改造成「国家顺序 fallback + 国内取最快」 ----------
-// 靠改写 smartGroups 生效，这样 main() 里的 expandGroup / activeGroups 不用改动就能识别新结构。
-// ⚠️ 改成可重入函数（原来是模块加载时的 IIFE）：
-//    配置合并发生在 main() → applyUserConfig()，比模块加载晚；IIFE 读到的永远是默认值，
-//    用户写的 x-smart.regionPriority 因此全部无效。现在在 applyUserConfig() 之后调用本函数。
 function applyRegionPriority() {
   // 每次都从原始定义重建，避免上一轮的 fallback / OT 残留影响本轮
   for (const key of Object.keys(smartGroups)) delete smartGroups[key];
@@ -786,15 +790,14 @@ function applyRegionPriority() {
   const targets = Object.entries(cfg.targets || {}).filter(([name]) => smartGroups[name]);
   if (!targets.length) return;
 
-  // 所有被引用到的地区组，用来拼「其它地区」的排除正则
-  const regionKeys = [...new Set(targets.flatMap(([, order]) => order || []))].filter(
-    (k) => smartGroups[k] && smartGroups[k].filter,
-  );
+  // 排除池须包含全部声明过的地区组（即使 AI 排除了 HK，HK 节点也不能漏进 OT 组！）
+  const regionKeys = [
+    ...new Set([
+      ...Object.keys(REGION_GROUPS.declared),
+      ...targets.flatMap(([, order]) => order || []),
+    ]),
+  ].filter((k) => smartGroups[k] && smartGroups[k].filter);
 
-  // 1) 其它地区组：只收「没有单列的国家」，永远排在地区顺序最后一位。
-  //    exclude-filter 把 targets 里所有地区组的 filter 拼起来排掉，
-  //    保证「一个节点只属于一个组」——否则日本节点同时出现在 JP 和 OT 里，
-  //    同一台被两套健康检查各测一遍，白烧探测。
   if (cfg.othersGroup && !smartGroups[cfg.othersGroup]) {
     smartGroups[cfg.othersGroup] = {
       type: 'url-test',
@@ -806,10 +809,13 @@ function applyRegionPriority() {
     };
   }
 
-  // 2) 目标组本身改成 fallback，成员是「地区组按顺序 + 其它地区」
+  // 2) 目标组本身改成 fallback，AUTO 追加 OT，AI 不追加 OT（防回退到俄罗斯/南极等非支持区）
   for (const [name, order] of targets) {
     const base = smartGroups[name];
-    const members = [...(order || []), cfg.othersGroup].filter((k) => k && smartGroups[k]);
+    const includeOthers = cfg.othersGroup && name !== 'AI';
+    const members = [...(order || []), ...(includeOthers ? [cfg.othersGroup] : [])].filter(
+      (k) => k && smartGroups[k],
+    );
     if (!members.length) continue;
     const maxDelay = Number(cfg.maxDelay) > 0 ? Number(cfg.maxDelay) : 0;
     console.log(
@@ -1226,7 +1232,9 @@ const getRules = ()=>{
           `RULE-SET,aiStrict, ${aiTarget}`,
           ...(FLCLASH_MODE ? [] : [`GEOSITE,anthropic, ${aiTarget}`]),
         ]
-      : []),
+      : FLCLASH_MODE
+        ? []
+        : [`GEOSITE,anthropic, ${aiPolicy}`]),
 
     // 住宅出口：非 AI 的账号/支付/电商，清单在 ruleset/residential.list
     // 没有家宽时同样保留，落点换成 AI：这些站点仍需固定出口，只是不再是住宅 IP。
@@ -1240,7 +1248,11 @@ const getRules = ()=>{
     // 2026-11-06 实测日志：`dial DIRECT (match RuleSet/directExtra) --> accounts.google.co.jp:443
     // error: dial tcp 47.88.58.234:443: connect: connection refused`。
     // 目标组与下面的 `RULE-SET,google, AI` 一致，账号登录在 .com / .co.jp 之间跳转时不换出口 IP。
+    // 同时把 gstatic.com / fonts.googleapis.com 抢在 Loyalsoldier direct.txt（含 www/ssl/fonts.gstatic.com）之前送 AI：
+    // 既避免放在后置 +rules 抢占 Gemini.app 等进程级住宅规则，又防止普通浏览器访问 Google/Gemini 时静态资源落入 DIRECT 暴露真实 IP 或国内超时。
     'DOMAIN-SUFFIX,google.co.jp, AI',
+    'DOMAIN-SUFFIX,gstatic.com, AI',
+    'DOMAIN-SUFFIX,fonts.googleapis.com, AI',
 
     // 国内直连（GEOSITE,cn 是新增的兜底：GEOIP,CN 对 fake-ip 域名无效，
     // 漏网的国内站会掉进 tld-not-cn → AUTO 白烧机场流量）
@@ -1296,20 +1308,9 @@ const getRules = ()=>{
     ...directPorts.map((port) => `DST-PORT,${port}, DIRECT`),
   ];
 
-  const aiFallbackRules = [
-    // 强制同步时区（防风控时区泄露核心）
-    // ⚠️ 必须留在机场组：NTP 走 UDP，而住宅代理基本不支持 UDP，丢给住宅会直接超时。
-    `GEOSITE,category-ntp, AI`,
-
-    // Anthropic 官方大类全量兜底 → aiStrictPolicy（aiStrict 开启时即住宅出口）
-    // geosite 的 anthropic 分类比 ai-strict.list 更宽，但全是 Anthropic 自家域名，走住宅安全。
-    `GEOSITE,anthropic, ${aiStrictPolicy}`,
-  ];
-
   // ⚠️ 兜底必须放最后：它的前面任何一条规则都会被它截断。
-  // 兜底目标从 AUTO 改成 CATCH，CATCH 默认成员就是 AUTO，行为不变；
-  // 但需要临时「全站直连 / 全站断网」时，面板切一下 CATCH 即可，不用改配置重载。
-  return [...whiteListRules, ...aiFallbackRules, ...customRules, 'MATCH, CATCH'];
+  // （已移除废弃的尾部 category-ntp -> AI 及重复的尾部 GEOSITE,anthropic 规则）
+  return [...whiteListRules, ...customRules, 'MATCH, CATCH'];
 }
 
 // =========== 用户配置层：USER_CONFIG + 覆写 YAML 的 x-smart ===========
@@ -1445,6 +1446,7 @@ function normalizeProcesses(src) {
 // 允许「字符串 + 对象」混写的数组（默认值是空数组，推断不出元素类型）：
 // residential.nodes 支持服务商给的一行串，见 parseProxyNode()。
 const MIXED_ITEM_ARRAYS = new Set(['residential.nodes']);
+const STRING_ITEM_ARRAYS = new Set(['aiStaticToAI']);
 const ARRAY_REQUIRED = {
   'appProxy.processes': ['value', 'proxy'],
   'appProxy.ports': ['name', 'port', 'proxy'],
@@ -1493,7 +1495,8 @@ function applyArrayPatch(here, arr, patch, sink) {
   }
 
   // 默认值的元素类型决定补丁能写什么：字符串数组只收字符串（+ remove 指令）
-  const strArr = arr.length > 0 && arr.every((x) => typeof x === 'string');
+  const strArr =
+    STRING_ITEM_ARRAYS.has(here) || (arr.length > 0 && arr.every((x) => typeof x === 'string'));
   // 例外：residential.nodes 允许「一行串」与对象混写（见 parseProxyNode），
   // 默认值是空数组，没法靠元素类型推断，只能按路径登记。
   const mixedItems = MIXED_ITEM_ARRAYS.has(here);
@@ -2233,6 +2236,12 @@ function main(config) {
   // 所以 FlClash 模式只保留「组 + 规则 + 节点注入」，ipv6/listeners 沿用订阅/App，
   // DNS 只换上游（明文 UDP 53 → IP 型 DoH），绝不写 listen（见下方覆盖 DNS 段落）。
   if (!FLCLASH_MODE) {
+    // 0. 局域网防暴露：未配置认证凭据时强制关闭 allow-lan 并仅监听本机回环
+    if (!(Array.isArray(config.authentication) && config.authentication.length > 0)) {
+      config['allow-lan'] = false;
+      config['bind-address'] = '127.0.0.1';
+    }
+
     // 1. 严格关闭全局 IPv6 处理
     config['ipv6'] = false;
 

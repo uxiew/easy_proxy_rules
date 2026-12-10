@@ -93,7 +93,7 @@ x-smart:
   #   enabled: true
   #   targets:
   #     AUTO: ['JP', 'SG', 'KR', 'HK', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU']
-  #     AI: ['JP', 'SG', 'KR', 'HK', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU']
+  #     AI: ['JP', 'SG', 'KR', 'TW', 'US', 'UK', 'DE', 'FR', 'CA', 'EU'] # 默认剔除 HK 且不追加 OT
   #   othersGroup: 'OT'
   #   interval: 120
 
@@ -101,9 +101,7 @@ x-smart:
   # webrtcGuard:
   #   enabled: false           # true = 拦 STUN 探测（自动移除 +.stun.* 假 IP 豁免；会打断语音/视频）
   #   blockQuic: true          # true = 拦 UDP 443（QUIC 秒退 TCP 443，消除无 UDP 住宅首包挂起，不影响语音）
-  # aiStaticToAI:              # AI 静态资源 / 安装包 → 机场（不烧住宅流量）
-  #   - 'DOMAIN-SUFFIX,oaistatic.com'
-  #   - 'DOMAIN-SUFFIX,downloads.claude.ai'
+  # aiStaticToAI: []           # 默认为空：无限量静态住宅下所有 AI 静态资源一律同走住宅出口，避免双 IP
   # keepSubGroups: true        # 保留订阅自带策略组（避免 dialer-proxy 悬空）
   # modeGuard: true            # 把内核钉在「规则」模式
 

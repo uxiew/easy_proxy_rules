@@ -102,23 +102,28 @@ DOMAIN-SUFFIX,signalr.net
 
 # --- Claude 的遥测（IP 必须与主站一致，否则会话被判异常）---
 
-# 功能开关 / AB 实验
+# 功能开关 / AB 实验（含 Statsig 官方防拦截别名域，漏掉会落到 AUTO 造成双 IP）
 DOMAIN-SUFFIX,statsigapi.net
+DOMAIN-SUFFIX,statsig.com
 DOMAIN-SUFFIX,featuregates.org
+DOMAIN-SUFFIX,featureassets.org
+DOMAIN-SUFFIX,prodregistryv2.org
 DOMAIN-SUFFIX,growthbook.io
 DOMAIN-SUFFIX,usefathom.com
-# Datadog 遥测：必须全后缀 + 连字符独立根域一起覆盖，否则漏网请求会掉进后面
+# Datadog 遥测：必须全后缀 + 连字符独立根域 + RUM SDK 脚本域一起覆盖，否则漏网请求会掉进后面
 # ai.yaml 的 DOMAIN-KEYWORD,datadog（走机场 AI 组），造成遥测 IP 与主站住宅 IP 分裂。
 # 用 DOMAIN-SUFFIX 同时覆盖 rum.browser-intake-datadoghq.com 等子域。
 DOMAIN-SUFFIX,datadoghq.com
 DOMAIN-SUFFIX,datadoghq.eu
+DOMAIN-SUFFIX,datadoghq-browser-agent.com
 DOMAIN-SUFFIX,browser-intake-datadoghq.com
 DOMAIN-SUFFIX,browser-intake-us3-datadoghq.com
 DOMAIN-SUFFIX,browser-intake-us5-datadoghq.com
 DOMAIN-SUFFIX,browser-intake-eu1-datadoghq.com
 DOMAIN-SUFFIX,browser-intake-ap1-datadoghq.com
-# 前端报错上报（流量极小）
+# 前端报错上报（含 browser.sentry-cdn.com 脚本域，防止落入 ai.yaml 的 DOMAIN-KEYWORD,sentry）
 DOMAIN-SUFFIX,sentry.io
+DOMAIN-SUFFIX,sentry-cdn.com
 
 
 # ------------------------------------------------------------
@@ -134,10 +139,7 @@ DOMAIN-SUFFIX,chatgpt.com
 DOMAIN-SUFFIX,chatgptapi.com
 DOMAIN-SUFFIX,oaistatsig.com
 DOMAIN,cdn.openaimerge.com
-# 网页静态资源
-# ⚠️ oaistatic.com / openaicom.imgix.net 实际走的是机场 AI 组，不是住宅：
-#    smart.js 的 AI_STATIC_TO_AI 排在 RULE-SET,aiStrict 之前，已经把它们抢先摘走。
-#    这里保留条目只是为了「脚本规则被回退时」它们还能落到 AI 面，而不是掉进 AUTO。
+# 网页静态资源与图片 CDN（默认 aiStaticToAI 为空，与主站同走住宅出口，彻底避免双 IP）
 DOMAIN-SUFFIX,oaistatic.com
 # 上传/下载附件
 DOMAIN-SUFFIX,oaiusercontent.com
@@ -193,9 +195,11 @@ DOMAIN-SUFFIX,x.ai
 # Perplexity / Mistral / Groq / Cohere
 # ------------------------------------------------------------
 DOMAIN-SUFFIX,perplexity.ai
+DOMAIN-SUFFIX,perplexity.com
 DOMAIN-SUFFIX,pplx.ai
 DOMAIN-SUFFIX,mistral.ai
 DOMAIN-SUFFIX,groq.com
+DOMAIN-SUFFIX,groqcloud.com
 DOMAIN-SUFFIX,cohere.com
 DOMAIN-SUFFIX,cohere.ai
 
@@ -204,10 +208,14 @@ DOMAIN-SUFFIX,cohere.ai
 # 其他有账号体系的 AI 服务
 # ------------------------------------------------------------
 DOMAIN-SUFFIX,poe.com
-# Cursor IDE（含 cursor.sh / api）
+# Poe 静态资源 CDN（与主站同住宅出口，避免双 IP）
+DOMAIN-SUFFIX,poecdn.net
+# Cursor IDE（含 cursor.sh / api / 静态与更新分发 CDN / Anysphere 账号域）
 DOMAIN-SUFFIX,cursor.com
 DOMAIN-SUFFIX,cursor.sh
 DOMAIN-SUFFIX,cursorapi.com
+DOMAIN-SUFFIX,cursor-cdn.com
+DOMAIN-SUFFIX,anysphere.inc
 DOMAIN-SUFFIX,augmentcode.com
 
 # Copilot 后端
