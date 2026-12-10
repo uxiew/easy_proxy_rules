@@ -223,6 +223,18 @@ x-smart:
 | `ports` | 数组 | `[{ residential-in, 7865, 住宅出口 }]` | 专用端口：进这个端口跳过规则；仅桌面端 |
 | `processes` | **按组映射**（对象） | 内置 **14 条**：`住宅出口` 7 条 + `AI` 3 条 + `US` 4 条（Wise / Twitter / Cash App / Quetta） | `{ '出口组名': ['包名或进程名', { value, type? }] }`，`type` 可为 `path` / `path-regex` / `name-regex` / `uid`；组名可为内置策略 `DIRECT` |
 
+`ports` 里的 `proxy` 可以写**策略组名**（`AI` / `US` / `住宅出口`）或**节点名**
+（`🏠IP-US-AT&T`）。写组名的价值：换出口只改这一行，App 侧不用重新打包。
+
+典型用法是给「按进程分流打不中」的 App 开专用入口。WKWebView / Pake / Tauri 应用
+（进程名是系统共享的 `com.apple.WebKit.Networking`）属于这一类，详见
+[坑 35](troubleshooting.md#坑-35--wkwebview-应用pake--tauri按进程分流永不命中只能走专用端口)：
+
+```yaml
+ports:
+  - { name: 'gemini-local', port: 7866, proxy: 'AI' }   # 换出口只改 proxy
+```
+
 `processes` 的键是**出口组名**，值是该组的进程列表——`proxy` 只写一次，不再每条重复。
 列表项可以是字符串（包名 / 进程名），或 `{ value, type? }` 对象（需要非默认匹配类型时）。
 
@@ -261,6 +273,12 @@ Electron 应用还有第二层：真正建连的是
 - { value: '^/Applications/Cue\.app/', type: 'path-regex', proxy: 'US' }
 ```
 
+**但 WKWebView 应用（Pake / Tauri / SwiftUI 壳）连路径正则也打不中。** 它们的网络请求
+由**系统共享**的 `com.apple.WebKit.Networking` XPC 进程发出，`proc_pidpath` 在
+`/System/.../WebKit.framework/` 下，与 `.app` 目录无关；按它的进程名分流又会误伤
+Safari 等所有 WebKit 应用。这类应用只能用 `ports` 专用入口 + App 侧代理，
+详见 [坑 35](troubleshooting.md#坑-35--wkwebview-应用pake--tauri按进程分流永不命中只能走专用端口)。
+
 ### `traffic` / `narrowTun` / `regionPriority` / `webrtcGuard` / `aiStaticToAI`
 
 | 键 | 类型 | 默认 | 说明 |
@@ -271,13 +289,13 @@ Electron 应用还有第二层：真正建连的是
 | `narrowTun.includeAI` | 布尔 | `true` | 额外接管系统 DNS + fake-ip + Anthropic 网段（AI 长连接与直连兜底） |
 | `narrowTun.stack` | `'Mixed'` / `'gvisor'` / `'system'` | `'Mixed'` | TUN 栈 |
 | `regionPriority.enabled` | 布尔 | `true` | `AUTO` / `AI` 按国家顺序回落 |
-| `regionPriority.targets` | 对象 | `{AUTO:[…], AI:[…]}` | 组 → 地区顺序 |
-| `regionPriority.othersGroup` | 字符串 | `'OT'` | 「其它地区」兜底组，`''` = 不留 |
+| `regionPriority.targets` | 对象 | `{AUTO:[11 区], AI:[10 区，剔除 HK]}` | 组 → 地区顺序（`AI` 组默认剔除 `HK` 且不追加 `OT`） |
+| `regionPriority.othersGroup` | 字符串 | `'OT'` | 「其它地区」兜底组（仅 `AUTO` 追加），`''` = 不留 |
 | `regionPriority.interval` | 数字 | `120` | fallback 组检查间隔（秒） |
 | `regionPriority.maxDelay` | 数字 | `400` | **单国延迟超过它（毫秒）就顺延到下一个国家**；`0` = 关闭。靠内核的 `timeout`（健康检查超时）实现，见下 |
 | `webrtcGuard.enabled` | 布尔 | `false` | 拦 STUN 探测（开启后联动从 `fake-ip-filter` 移除 `+.stun.*`）；11 条规则内联进 `rules`，不依赖远程规则集，**会打断语音** |
 | `webrtcGuard.blockQuic` | 布尔 | `true` | 拦 UDP 443（QUIC 秒退 TCP 443），防无 UDP 住宅节点挂起与 QUIC 旁路，**不影响语音** |
-| `aiStaticToAI` | 字符串数组 | 4 条 | AI 静态资源 / 安装包走机场（不烧住宅） |
+| `aiStaticToAI` | 字符串数组 | `[]`（0 条） | 默认为空（所有 `aiStrict` 静态资源与主站同走住宅出口，零双 IP）；仅住宅按流量严苛计费时按需追加 |
 
 #### 慢国家自动顺延（`maxDelay`）
 

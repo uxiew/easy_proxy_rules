@@ -693,7 +693,7 @@ launchctl print gui/$(id -u)/local.clear-system-proxy   # 确认 state = running
 > 这是环境限制而非 plist 问题（`plutil -lint` 通过）。需要在真实用户会话终端里加载。
 > 不方便装 launchd 时，直接开一个终端跑 `--daemon` 效果相同。
 
-### 失效美国节点清理（2026-12-09 23:13）
+### 失效美国节点清理（2026-12-09 23:13 → 23:45 修订）
 
 实测记录的美国出口节点里，只有 `🏠IP-US-AT&T`（`disp.oxylabs.io:8001`，动态轮换池）可用；
 另两个已失效并从配置中**彻底删除**（节点定义 + 组引用 + override 源）：
@@ -702,7 +702,115 @@ launchctl print gui/$(id -u)/local.clear-system-proxy   # 确认 state = running
   但国内直连被墙（坑 32：TCP 通、CONNECT 中止），经 `前置-亚洲` 链 mihomo delay 仍失败。
 - `🏠US-Noble`（`gw.nobleproxy.com:27864`）：delay 测试 504 Timeout。
 
-保留的 `直连-美国2` 已原地指向 AT&T（socks5 + `dialer-proxy: 前置-亚洲`），
-`override/*.yaml` 顶层 `+proxies:` 同名覆盖保证订阅更新后不复原。
-清理后热重载 HTTP 204，`/proxies` 里两失效节点已消失，`直连-美国2` delay 493ms/200。
-注意 AT&T 是**动态轮换 IP**，不是静态出口；需要固定 IP 时要服务商给的静态地址/凭据。
+**⚠️ 2026-12-09 23:45 修订：不要再给订阅节点挂住宅覆盖。**
+
+曾把 `直连-美国2` 用 `override/*.yaml` 顶层 `+proxies:` 同名覆盖到 AT&T
+（因为订阅自带的 `uss1.yyds007.top` vmess 失效）。**该覆盖已撤掉**，原因：
+
+1. 覆盖后 `直连-美国2` 这个名字已经**名不副实**——名字写着「直连」，实际走的是
+   `前置-亚洲` → Oxylabs 住宅链；面板上看节点名会误判出口。
+2. 语义重复：`🏠IP-US-AT&T` 已在 `residential.nodes` 里有完整定义，再让另一个节点名
+   指向同一台住宅，等于同一出口挂两个身份。
+3. `US` 组靠 filter `US|美|🇺🇸|States|American|洛杉` 收编成员，覆盖后该组会
+   「看起来有美国节点」但实际只有那台住宅，误导排障。
+
+**当前正确做法**：`直连-美国2` 保持订阅原始 vmess 定义**不动**（它就是失效的，别管它）；
+需要美国出口的规则**直接写节点名 `🏠IP-US-AT&T`**（内核实测支持规则落点为节点名，
+`net.quetta.browser` / `com.transferwise.android` 等就是这样钉的）。
+
+> 顺带：`US` 组现在只剩失效的 `直连-美国2`，`alive: false` / delay 恒为 0。
+> 这不是故障——mihomo 不会因为组里没有活成员而报错，只是命中该组的规则会卡超时。
+> 本机（macOS）上三条落 `US` 的规则全是 Android 包名，`PROCESS-NAME` 在桌面永不命中，
+> 所以无影响；手机端才需要关注，已改钉 `🏠IP-US-AT&T`。
+
+## 坑 35 · WKWebView 应用（Pake / Tauri）按进程分流**永不命中**，只能走专用端口
+
+**症状**：给 `/Applications/GeminiLocal.app/` 配了 `PROCESS-PATH-REGEX`，或给它的可执行文件
+`pake-geminilocal` 配了 `PROCESS-NAME`，但内核日志显示它的流量落到了完全无关的规则：
+
+```
+[TCP] 198.18.0.1:63042(com.apple.WebKit.Networking) --> gemini.google.com:443
+      match RuleSet(forAI) using AI[直连-日本2]
+```
+
+注意进程名是 **`com.apple.WebKit.Networking`**，不是 GeminiLocal。
+
+**根因**：WKWebView 类应用（Tauri / Pake / 任何用系统 WebKit 的壳）不自己建连。
+网络请求由**系统共享**的 XPC 服务进程发出，它的 `proc_pidpath` 是：
+
+```
+/System/Volumes/Preboot/Cryptexes/App/System/Library/StagedFrameworks/Safari/
+  WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/...
+```
+
+前缀匹配 `/Applications/GeminiLocal.app/` 永不命中；`PROCESS-NAME` 匹配的是这个 XPC 进程名，
+而它同时服务 Safari 等**所有** WebKit 应用——按它分流会误伤一片。
+
+这与 Electron（Cue）**恰好相反**：Electron 的 Helper 子进程路径仍在 `.app/Contents/Frameworks/`
+下，前缀匹配有效；WKWebView 的网络进程在 `/System` 下，进程树完全脱离 `.app` 目录。
+
+**判定方法**：看内核日志里这条连接的括号进程名。
+`Cue Helper` → Electron，用 `PROCESS-PATH-REGEX`；`com.apple.WebKit.Networking` → WKWebView，
+必须换方案。
+
+**方案：专用端口 + App 侧代理（唯一可靠）**
+
+Clash 侧开一个 listener，进该端口的流量**完全跳过 rules**，直奔 `proxy` 字段：
+
+```yaml
+x-smart:
+  appProxy:
+    ports:
+      # 🔧 GeminiLocal 走哪国，唯一开关就是这个 proxy：AI / US / 住宅出口 / 任意节点名
+      - { name: 'gemini-local', port: 7866, proxy: '🏠IP-US-AT&T' }
+```
+
+App 侧让 pake-cli 注入代理（源码维护目录 `~/xdw/gemini`）：
+
+```bash
+# rebuild.sh 里已内置，端口做成变量
+PROXY_PORT="${PROXY_PORT:-7866}"
+PROXY_URL="http://127.0.0.1:${PROXY_PORT}"
+mise exec -- pake https://gemini.google.com --proxy-url "${PROXY_URL}" ...
+```
+
+**换出口只需改 override 里 `gemini-local` 的 `proxy` 一行**，端口不变就不必重新打包。
+只有换端口时才改 `PROXY_PORT` 并重跑 `rebuild.sh`。
+
+**验证**：
+```bash
+# 出口 IP 是否符合预期
+curl -s -x http://127.0.0.1:7866 https://ipinfo.io/json
+# 或看内核日志里 GeminiLocal 落到哪个节点
+tail -f ~/Library/Application\ Support/mihomo-party/logs/core-$(date +%F).log | grep -i gemini
+```
+
+**为什么不选域名规则**：`DOMAIN-SUFFIX,gemini.google.com,🏠IP-US-AT&T` 会把
+**Safari / Chrome 里访问 Gemini 网页**的流量一起带走，粒度是「域名」不是「应用」。
+只有在你确认别的浏览器从不访问 Gemini 时才可接受。
+
+**同理适用**：任何 `CFBundleExecutable` 是 Pake/Tauri 产物的应用、SwiftUI `WKWebView` 壳、
+以及日志里进程名出现 `com.apple.WebKit.Networking` / `com.apple.WebKit.GPU` 的应用。
+
+**对照：Google 官方 `Gemini.app` 不属于这一类。**
+
+`/Applications/Gemini.app`（`com.google.GeminiMacOS`）虽然也带 Gemini 字样，但架构完全不同：
+内核日志里连接进程名是 **`Gemini`**（主进程自己建连），不是 WebKit XPC：
+
+```
+[TCP] 127.0.0.1:56095(Gemini) --> push.clients6.google.com:443
+      match RuleSet(forAI) using AI[🇯🇵 日本-实验线路 BGP]
+```
+
+所以它可以（且应该）用路径正则按进程分流：
+
+```yaml
+- { value: '^/Applications/Gemini\.app/', type: 'path-regex', proxy: '住宅出口' }
+```
+
+正则务必写 `Gemini\.app/` 而不是 `Gemini`，否则会把 `GeminiLocal.app` 一并吞进去——
+后者是 Pake 应用，路径正则打不中，必须走 7866 专用端口，两者不能混用一条规则。
+
+**判定顺序**：先看内核日志括号里的进程名。
+`Gemini` → 官方 app，`PROCESS-PATH-REGEX` 有效；
+`com.apple.WebKit.Networking` → Pake/WebKit 壳，只能用专用端口。

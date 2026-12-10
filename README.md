@@ -54,8 +54,12 @@ curl -x http://127.0.0.1:7865 -s -A Mozilla/5.0 https://api.ip.sb/geoip
 | --- | --- | --- |
 | **7890** | ✅ 按规则分流 | 系统代理、浏览器、日常默认流量 |
 | **7865** | ❌ 跳过规则，全部走「住宅出口」 | Claude Code、Proxifier、不读系统代理的进程 |
+| **7866** | ❌ 跳过规则，走 override 里 `gemini-local` 指定的组 | GeminiLocal（Pake/WKWebView，按进程打不中，见 [坑 35](docs/troubleshooting.md#坑-35--wkwebview-应用pake--tauri按进程分流永不命中只能走专用端口)） |
 
 另有 `7891`（SOCKS5）、`7892`（HTTP）及 `7866+` 应用专用端口，完整说明见 [端口、分组与文件结构](docs/architecture.md)。
+
+> 专用端口的 `proxy` 可写**策略组名**或**节点名**：换出口只改 override 一行，
+> App 侧不用重新打包（端口不变即可）。
 
 ---
 
