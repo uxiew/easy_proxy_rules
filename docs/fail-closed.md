@@ -90,7 +90,9 @@ tail -f /tmp/clash-party-watchdog.log
 > `Bootstrap failed: 5: Input/output error`），把同一行贴进 Terminal.app 执行，
 > 或直接注销重登——登录时 launchd 会自动加载 `~/Library/LaunchAgents/` 下全部 plist。
 
-### 第三层：Proxifier 自动拉起 + CLI 规则
+### 第三层（仅不开窄 TUN 时的备选）：Proxifier 自动拉起 + CLI 规则
+
+> ⚠️ **与窄 TUN 二选一**：当启用默认的 `narrowTun.enabled: true`（`utun1500`）+ `PROCESS-PATH-REGEX` + `7865`/`7866` 专用端口时，**请勿同时开启 Proxifier 自启**（两套网络拦截层叠加易造成 `198.18.0.0/16` 假 IP 二次转发或回环；本机已将 `local.proxifier-autostart.plist` 移出 `~/Library/LaunchAgents` 归档停用）。本节仅适用于显式关闭 TUN、改走纯 Proxifier 进程劫持的路线。
 
 规则文件：`~/Library/Containers/com.initex.proxifier.v3.macos/Data/Profiles/vibecoding.ppx`
 
@@ -112,7 +114,7 @@ RuleList   : Claude / claude-code → Chain 108
 3. **`Default = Direct` 是 fail-open**。改成 Block 会连带掐掉所有未列出进程的直连，不建议动；
    要真要 fail-closed，走下面第 4 节的 PF 方案。
 
-自动拉起（它默认不在登录项里）：
+不开 TUN 而选纯 Proxifier 路线时的自动拉起项（开窄 TUN 时应移出 `LaunchAgents`）：
 
 ```
 ~/Library/LaunchAgents/local.proxifier-autostart.plist   # /usr/bin/open -gj /Applications/Proxifier.app
@@ -296,11 +298,10 @@ tail -f /var/log/hpsrv-pf-killswitch.log
 ## 6. 验收清单
 
 ```bash
-# 1. 三层防线就位
+# 1. 基础防线就位
 grep -c 7865 ~/.claude/settings.json                    # >= 2
 launchctl print gui/501/local.clash-party-watchdog | head -3
-ls -l ~/Library/LaunchAgents/local.proxifier-autostart.plist
-pgrep -x Proxifier
+# （注：启用默认窄 TUN utun1500 时不启用 Proxifier 自启；仅在关闭 TUN 走纯 Proxifier 路线时才检查 local.proxifier-autostart.plist）
 
 # 2. 看护脚本不会误伤（DRY 模式，不真的拉起）
 STATE=/tmp/wd-dry PROC=NoSuchProc DRY=1 sh ~/.local/bin/clash-party-watchdog.sh; cat /tmp/clash-party-watchdog.log

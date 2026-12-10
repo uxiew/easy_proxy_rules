@@ -34,7 +34,7 @@ mihomo 会同时开几个入口，**用途完全不同**，配错会绕过规则
   （Electron 应用、游戏客户端、终端工具、Claude Code），配合 Proxifier 指向 `127.0.0.1:7865` 即可。
 
 > 端口由 `smart.js` 顶部的 `appProxy.ports` 控制（默认只有 7865 → 住宅出口），  
-> 删掉/注释那一条即关闭。主入口端口（7890/7891/7892）由 Clash Party 的 `mihomo.yaml` 控制，本脚本不改。  
+> 删掉/注释那一条即关闭。主入口端口（7890/7891/7892）由 Clash Party 的 `mihomo.yaml` 控制；桌面端未配置 `authentication` 鉴权时，`smart.js` 会默认写入 `allow-lan: false` 与 `bind-address: '127.0.0.1'`（同时建议在 `mihomo.yaml` 中一并持久化关闭 `allow-lan`，避免客户端顶层配置回写）。  
 > 旧的 `residential.dedicatedPort` 仍兼容，但只作为「补一条 residential-in」的兜底。
 
 
@@ -52,8 +52,8 @@ mihomo 会同时开几个入口，**用途完全不同**，配错会绕过规则
 | `住宅出口`                             | select   | **只有一台** `🏠 住宅-JP` + `REJECT`（`pinOnly: true`；`escapeToAI` 时才多一个 `AI`） | **AI 风控面专用出口**。`primary` 有值时组是**封闭**的：其它住宅 IP 只注入、不进组，指定 IP 挂了就落 `REJECT`，不存在「自动换到另一台住宅 IP」的路径；`primary` 留空才用 `include-all-proxies` + `filter: <nodePattern>` 动态收编，`prefer` 命中的国家排在 `REJECT` 之前（桌面首选手选，`store-selected` 记住）；锁不上时按 `pinMiss` 走，默认只留 `REJECT` |
 | `前置-亚洲`                            | url-test | 亚洲机场节点（日/港/台/韩/新/越/马/泰/菲）            | 住宅节点的 `dialer-proxy`，只负责「本机 → 机场亚洲 → 住宅」这一跳；`tolerance: 200` 防抖。**按住宅所在国建一个就够，不按大洲铺开**（空组会变直连泄漏源）；订阅自带家宽节点缺 `dialer-proxy` 时由 `upstream.inject` 自动补上 |
 | `AUTO`                             | fallback | **全部地区组**按顺序：`JP` → `SG` → `KR` → `HK` → `TW` → `US` → `UK` → `DE` → `FR` → `CA` → `EU` → `OT` | 默认出口。**按国家顺序**取第一个活的（日本优先），国家内部由地区组按延迟挑最快；所有地区组都挂才落到 `OT` |
-| `AI`                               | fallback | 与 `AUTO` 同一批地区组                  | 机场 AI 组（Gemini、Google、中转站），**不含住宅节点**；顺序规则与 `AUTO` 相同 |
-| `OT`                               | url-test | 只收**没有单列国家**的节点（土耳其/印度/巴西…）      | 「其它地区」兜底：`filter: '.*'` 再排除全部地区组，保证一个节点只属于一个组；**永远排在最后一位**，订阅里没有这类节点时整组被自动剔除 |
+| `AI`                               | fallback | **剔除 `HK` 且不追加 `OT`**：`JP` → `SG` → `KR` → `TW` → `US` → `UK` → `DE` → `FR` → `CA` → `EU` | 机场 AI 组（Google、中转站），**不含住宅节点**；默认排除受限区 `HK` 与可能含俄/南极等未知节点的 `OT`，防触发 403 |
+| `OT`                               | url-test | 只收**没有单列国家**的节点（澳洲/土耳其/印度…）      | 「其它地区」兜底：`filter: '.*'` 再排除全部 11 个声明地区组（含 `HK`），仅挂在 `AUTO` 末尾；空组自动剔除 |
 | `CATCH`                            | select   | `AUTO` / `DIRECT` / `REJECT`         | `MATCH` 兜底 + **手动总闸**                                                                                   |
 | `ADS_FILTER`                       | select   | `REJECT` / `DIRECT`                  | 广告/统计域名开关                                                                                               |
 | `NSFW`                             | fallback | `JP/TW/KR/US/DE`                     | NSFW 规则出口                                                                                               |
@@ -116,20 +116,20 @@ mihomo 会同时开几个入口，**用途完全不同**，配错会绕过规则
 
 ### 国家优先（`regionPriority`）
 
-`AUTO` / `AI` 不是「谁快用谁」，而是**先按国家顺序，国家内部再挑最快**，而且要把**全部地区组**都串进来：
+`AUTO` / `AI` 不是「谁快用谁」，而是**先按国家顺序，国家内部再挑最快**（`AUTO` 串入全部地区组并以 `OT` 兜底；`AI` 默认剔除受限区 `HK` 且不追加 `OT`）：
 
 ```
 AUTO = fallback[ JP , SG , KR , HK , TW , US , UK , DE , FR , CA , EU , OT ]
+AI   = fallback[ JP , SG , KR ,      TW , US , UK , DE , FR , CA , EU      ]
                   ↑ 每个地区组自己仍是 url-test：国家内部挑最快
                   ↑ fallback 按书写顺序取第一个「活的」：国家之间按顺序优先
 ```
 
-效果：只要日本还有一台活的就待在日本；日本全挂 → 新加坡 → 韩国 → 港台 → 美英德法加 → 欧洲其它
-→ 最后才是 `OT`（土耳其/印度这类没有单列的国家）。
+效果：只要日本还有一台活的就待在日本；`AUTO` 在日本全挂时按 新加坡 → 韩国 → 港台 → 美英德法加 → 欧洲其它 → `OT` 顺延；`AI` 则跳过 `HK` 且不在末尾挂 `OT`（避免单国超过 `400ms` 时顺延进香港或俄罗斯等受限区触发 403）。
 
 **只串 `JP/SG/KR`、把其余国家一起丢进 `OT` 混着选是不行的**：`OT` 是 `url-test`，
 它会按延迟在港/台/美/英之间跳，出口国家随之漂移 —— 对 AI 账号来说就是「换国家登录」。
-所以现在的分工是「每个国家一个档位，`OT` 只收没单列的国家」。
+所以现在的分工是「每个国家一个档位，`OT` 只收没单列的国家（且其 `exclude-filter` 仍排除包含 `HK` 在内的全部 11 个已声明地区组）」。
 
 改顺序 / 换国家只动配置（默认值在 `DEFAULT_CONFIG.regionPriority`，推荐用 `x-smart` 覆盖）：
 
@@ -137,11 +137,11 @@ AUTO = fallback[ JP , SG , KR , HK , TW , US , UK , DE , FR , CA , EU , OT ]
 x-smart:
   regionPriority:
     targets:
-      # 越靠前越优先。全部地区组都要写进来，漏一个自检会直接报错。
+      # 越靠前越优先。AUTO 须覆盖全部地区组；AI 默认通过 REGION_GROUPS.excludedByTarget 豁免 HK。
       # 改了顺序记得同步 smart.js 的 REGION_GROUPS.order（构建期会核对两者一致）
       AUTO: [JP, SG, KR, HK, TW, US, UK, DE, FR, CA, EU]
-      AI:   [JP, SG, KR, HK, TW, US, UK, DE, FR, CA, EU]   # 可以和 AUTO 不同，比如只要 [JP, US]
-    othersGroup: OT      # 未单列国家的兜底；'' = 不生成（这些节点只能在「全部节点」里手选）
+      AI:   [JP, SG, KR, TW, US, UK, DE, FR, CA, EU]       # 默认剔除 HK 且不追加 OT
+    othersGroup: OT      # 未单列国家的兜底（仅 AUTO 追加）；'' = 不生成
     interval: 120
     maxDelay: 400        # 单国 health-check 超过 400ms 就顺延到下一个国家；0 = 关闭
 ```
