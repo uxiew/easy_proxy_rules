@@ -827,6 +827,59 @@
     .inline-add-bar > .input {
       flex: 1 1 200px;
     }
+
+    .dot-online {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--border-strong);
+    }
+    .dot-online.connected {
+      background: var(--emerald);
+      box-shadow: 0 0 0 3px var(--emerald-soft);
+    }
+    .modal-card-lg {
+      max-width: 720px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .sub-card {
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 12px 14px;
+      background: var(--surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .qr-preview-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 16px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin: 4px auto;
+      max-width: 280px;
+      width: 100%;
+    }
+    .qr-preview-stage svg {
+      width: 232px;
+      height: 232px;
+      display: block;
+    }
+    .clash-node-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 150px;
+      overflow-y: auto;
+      padding: 4px 0;
+    }
   </style>
 </head>
 <body>
@@ -845,6 +898,11 @@
         </div>
       </div>
       <div class="toolbar-actions">
+        <button type="button" class="btn" id="btnOpenLocalClash">
+          <span class="dot-online" id="clashConnDot"></span>
+          <span id="clashConnBtnText">连接本地 Clash</span>
+        </button>
+        <button type="button" class="btn" id="btnOpenQrModal">二维码导入</button>
         <button type="button" class="btn" id="btnOpenImport">导入已有配置</button>
         <button type="button" class="btn" id="btnToggleTheme">切换深浅色</button>
         <button type="button" class="btn btn-danger" id="btnOpenReset">恢复默认</button>
@@ -1439,8 +1497,9 @@
           <span class="badge badge-primary" id="diffCountBadge">0 项自定义改动</span>
         </div>
 
-        <div class="export-tabs" id="exportTabs">
+        <div class="export-tabs" id="exportTabs" style="flex-wrap:wrap;">
           <button type="button" class="export-tab active" data-format="yaml">桌面 x-smart YAML</button>
+          <button type="button" class="export-tab" data-format="bundle">单文件完整覆写 .js</button>
           <button type="button" class="export-tab" data-format="flclash">手机 credentials.json</button>
           <button type="button" class="export-tab" data-format="js">顶层 USER_CONFIG</button>
         </div>
@@ -1466,8 +1525,138 @@
           <button type="button" class="btn btn-primary" style="flex:1;" id="btnCopyCode">复制配置内容</button>
           <button type="button" class="btn" id="btnDownloadCode">下载文件</button>
         </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+          <button type="button" class="btn" style="flex:1;" id="btnQuickLocalClash">连接本地 Clash 导入</button>
+          <button type="button" class="btn" style="flex:1;" id="btnQuickQr">二维码扫码导入</button>
+        </div>
       </aside>
     </main>
+  </div>
+
+  <!-- Local Clash Connection & Direct Import Modal -->
+  <div class="modal-backdrop" id="localClashModal" role="dialog" aria-modal="true" aria-labelledby="localClashModalTitle">
+    <div class="modal-card modal-card-lg">
+      <div class="panel-header" style="margin-bottom:0;">
+        <h3 class="panel-title" id="localClashModalTitle">连接本地 Clash 软件检测与一键导入</h3>
+        <button type="button" class="btn btn-sm" id="btnCloseLocalClash">关闭</button>
+      </div>
+
+      <div class="sub-card">
+        <div class="field-label">
+          <span>方式一：直连本地 Mihomo 控制接口（读取真实节点锁定家宽 / 切规则模式 / 热重载）</span>
+          <span class="badge badge-primary" id="clashApiBadge">未连接</span>
+        </div>
+        <div class="inline-add-bar">
+          <input id="clashApiUrl" type="text" class="input mono" value="http://127.0.0.1:9090" placeholder="http://127.0.0.1:9090" style="flex:1 1 210px;" />
+          <input id="clashApiSecret" type="password" class="input mono" placeholder="Secret 密钥（无则留空）" style="flex:1 1 150px;" />
+          <button type="button" class="btn btn-sm" data-api-port="9090">:9090</button>
+          <button type="button" class="btn btn-sm" data-api-port="9097">:9097</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnConnectClash">连接本地内核</button>
+        </div>
+        <div class="field-hint" id="clashApiHint">
+          支持 Clash Party / Mihomo Party / Clash Verge / FlClash：需在客户端「外部控制 / External Controller」开启本机 HTTP 端口（如 127.0.0.1:9090）。若使用 Safari 访问 HTTPS 页面被拦截，请换用 Chrome/Edge 或双击打开本地离线版。
+        </div>
+        <div id="clashLivePanel" style="display:none; flex-direction:column; gap:8px; padding-top:6px; border-top:1px solid var(--border);">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+            <div id="clashCoreSummary" class="mono" style="font-size:12px;"></div>
+            <div class="item-actions">
+              <button type="button" class="btn btn-sm" id="btnForceRuleMode" style="display:none;">一键切回 Rule 规则模式</button>
+              <button type="button" class="btn btn-sm" id="btnReloadClashCore">通知内核重载配置</button>
+            </div>
+          </div>
+          <div>
+            <div class="field-label" style="margin-bottom:4px;">
+              <span>从本地 Clash 已加载节点中一键点选锁定主力家宽（primary）</span>
+              <span class="field-key" id="clashNodeCountLabel">0 个节点</span>
+            </div>
+            <div class="clash-node-grid" id="clashLiveNodesGrid"></div>
+          </div>
+          <div id="clashGroupsStatus" class="field-hint mono"></div>
+        </div>
+      </div>
+
+      <div class="sub-card">
+        <div class="field-label">
+          <span>方式二：一键唤起本地 Clash 客户端导入订阅（URL Scheme）</span>
+          <span class="field-key">clash:// · mihomo:// · flclash://</span>
+        </div>
+        <div class="inline-add-bar">
+          <input id="schemeSubUrl" type="text" class="input mono" placeholder="粘贴你的节点订阅链接（如 Xuker 固定短链 https://.../c/xxx）" style="flex:2 1 240px;" />
+          <input id="schemeSubName" type="text" class="input" value="SmartProxy" placeholder="配置名称" style="flex:0 1 120px;" />
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn btn-primary btn-sm" data-launch-scheme="clash">唤起 Clash Party / Verge 导入</button>
+          <button type="button" class="btn btn-sm" data-launch-scheme="mihomo">唤起 Mihomo Party 导入</button>
+          <button type="button" class="btn btn-sm" data-launch-scheme="flclash">唤起 FlClash 导入</button>
+        </div>
+        <div class="field-hint">
+          注：客户端协议唤起用于导入 HTTP(S) 远程订阅链接；对应的分流配置可直接在下方导出「单文件完整覆写 .js」或「x-smart.yaml」拖入客户端覆写页。
+        </div>
+      </div>
+
+      <div class="sub-card">
+        <div class="field-label">
+          <span>方式三：免命令行一键合成单文件完整覆写脚本（桌面 &amp; 手机通用）</span>
+          <span class="badge badge-emerald">零 Node 环境依赖</span>
+        </div>
+        <div class="field-hint">
+          直接在浏览器内将当前可视化配置注入最新 <code>smart.js</code> 顶部生成完整单文件脚本：桌面 Clash Party（新建本地 JS 覆写）或手机 FlClash（新建脚本覆写）导入这一个文件即可生效。
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="btnDownloadSingleJs">生成并下载单文件覆写 (.js)</button>
+          <button type="button" class="btn btn-sm" id="btnCopySingleJs">复制完整单文件覆写脚本</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- QR Code Import & Cross-Device Sync Modal -->
+  <div class="modal-backdrop" id="qrImportModal" role="dialog" aria-modal="true" aria-labelledby="qrImportModalTitle">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="panel-header" style="margin-bottom:0;">
+        <h3 class="panel-title" id="qrImportModalTitle">二维码扫码导入 / 跨设备同步（纯本地离线生成）</h3>
+        <button type="button" class="btn btn-sm" id="btnCloseQrModal">关闭</button>
+      </div>
+
+      <div class="export-tabs" id="qrModeTabs" style="margin-bottom:2px;">
+        <button type="button" class="export-tab active" data-qrmode="sync">手机同步当前配置</button>
+        <button type="button" class="export-tab" data-qrmode="client">客户端扫码导订阅</button>
+        <button type="button" class="export-tab" data-qrmode="node">单台家宽节点码</button>
+      </div>
+
+      <div id="qrCtrlSync" style="display:flex; flex-direction:column; gap:6px;">
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" id="chkQrIncludeSecrets" checked />
+          <span>二维码包含家宽账号密码（通过 URL <code>#cfg=</code> 锚点编码，<strong>绝不经过服务器</strong>，仅限本人手机扫码）</span>
+        </label>
+        <div class="field-hint">
+          手机用系统相机或浏览器扫码 → 直接在手机打开已填好全部参数的本页面 → 一键复制完整单文件覆写脚本粘贴进 FlClash。
+        </div>
+      </div>
+
+      <div id="qrCtrlClient" style="display:none; flex-direction:column; gap:8px;">
+        <input id="qrSubUrlInput" type="text" class="input mono" placeholder="粘贴订阅链接（如 Xuker 固定短链 https://.../c/mycode）" />
+        <select id="qrClientScheme" class="select">
+          <option value="raw">原始订阅 URL（供 FlClash / Clash Meta 内置「扫一扫」直接识别）</option>
+          <option value="clash">clash://install-config?url=…（供手机系统相机扫码唤起 Clash）</option>
+          <option value="flclash">flclash://install-config?url=…（供手机系统相机扫码唤起 FlClash）</option>
+        </select>
+      </div>
+
+      <div id="qrCtrlNode" style="display:none; flex-direction:column; gap:6px;">
+        <select id="qrNodeSelect" class="select mono"></select>
+        <div class="field-hint">生成标准 <code>http://</code> / <code>socks5://</code> 代理节点二维码，供 Shadowrocket / v2rayNG / NekoBox 直接扫码添加家宽节点。</div>
+      </div>
+
+      <div class="qr-preview-stage" id="qrSvgStage"></div>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <span class="field-key" id="qrMetaInfo">纯浏览器本地矢量生成 · 零外部请求</span>
+        <div class="item-actions">
+          <button type="button" class="btn btn-sm" id="btnCopyQrPayload">复制二维码链接</button>
+          <button type="button" class="btn btn-sm" id="btnDownloadQrSvg">下载 SVG</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Import Modal -->
@@ -1594,6 +1783,292 @@
         activePreset: 'desktop-self',
         theme: 'light'
       };
+
+      
+      var smartJsSourceCache = '';
+      var RAW_SMART_JS_URL = 'https:' + '//raw.githubusercontent.com/uxiew/easy_proxy_rules/main/smart.js';
+
+      async function fetchSmartJsTemplate() {
+        if (smartJsSourceCache) return smartJsSourceCache;
+        var candidates = ['./smart.js', '../smart.js', RAW_SMART_JS_URL];
+        for (var i = 0; i < candidates.length; i++) {
+          try {
+            var res = await fetch(candidates[i], { cache: 'no-cache' });
+            if (res.ok) {
+              var txt = await res.text();
+              if (txt && txt.indexOf('const DEFAULT_CONFIG') >= 0 && txt.indexOf('function main(') >= 0) {
+                smartJsSourceCache = txt;
+                return txt;
+              }
+            }
+          } catch (e) {}
+        }
+        throw new Error('未能拉取 smart.js 模板，请检查网络或在仓库本地打开');
+      }
+
+      function buildSingleFileOverrideScript(templateText, minimal, maskPass) {
+        var built = buildExportObject(minimal, maskPass);
+        var cfg = Object.assign({}, built.config);
+        if (state.mode === 'flclash') cfg.mode = 'flclash';
+        var headerLines = [
+          '/**',
+          ' * smart.js 单文件完整覆写脚本（由 smart-configurator 浏览器本地合成）',
+          ' * 目标端: ' + (state.mode === 'flclash' ? 'FlClash 手机端' : 'Clash Party / Mihomo 桌面端'),
+          ' * 安装: 客户端 → 覆写 → 新建本地 JS 脚本 → 粘贴或导入本文件并启用（保持规则模式）',
+          ' */',
+          'const USER_CONFIG = ' + JSON.stringify(cfg, null, 2) + ';',
+          ''
+        ].join('\n');
+        var declRe = /^const USER_CONFIG = \{\};[^\n]*$/m;
+        if (!declRe.test(templateText)) {
+          throw new Error('smart.js 模板未找到 const USER_CONFIG = {}; 注入点');
+        }
+        return headerLines + templateText.replace(declRe, '// USER_CONFIG 已由顶部可视化配置注入');
+      }
+
+      // Pure-JS ISO/IEC 18004 QR Code SVG Generator (Byte Mode UTF-8, Versions 1..40, EC Level L, Zero External Requests)
+      function createQrMatrix(text) {
+        var utf8 = Array.from(new TextEncoder().encode(String(text || '')));
+        var V_EC_L = [
+          null,
+          [26,7,1,19,0,0],[44,10,1,34,0,0],[70,15,1,55,0,0],[100,20,1,80,0,0],[134,26,1,108,0,0],
+          [172,18,2,68,0,0],[196,20,2,78,0,0],[242,24,2,97,0,0],[292,30,2,116,0,0],[346,18,2,68,2,69],
+          [404,20,4,81,0,0],[466,24,2,92,2,93],[532,26,4,107,0,0],[581,30,3,115,1,116],[655,22,5,87,1,88],
+          [733,24,5,98,1,99],[815,28,1,107,5,108],[901,30,5,120,1,121],[991,28,3,113,4,114],[1085,28,3,107,5,108],
+          [1156,28,4,116,4,117],[1258,28,2,111,7,112],[1364,30,4,121,5,122],[1474,30,6,117,4,118],[1588,26,8,106,4,107],
+          [1706,28,10,114,2,115],[1828,30,8,122,4,123],[1921,30,3,117,10,118],[2051,30,7,116,7,117],[2185,30,5,115,10,116],
+          [2323,30,13,115,3,116],[2465,30,17,115,0,0],[2611,30,17,115,1,116],[2761,30,13,115,6,116],[2876,30,12,121,7,122],
+          [3034,30,6,121,14,122],[3196,30,17,122,4,123],[3362,30,4,122,18,123],[3532,30,20,117,4,118],[3706,30,19,118,6,119]
+        ];
+        var ver = 0, spec = null;
+        for (var v = 1; v <= 40; v++) {
+          var sp = V_EC_L[v];
+          var dataCap = sp[2] * sp[3] + sp[4] * sp[5];
+          var lenBits = v <= 9 ? 8 : 16;
+          if (4 + lenBits + utf8.length * 8 <= dataCap * 8) { ver = v; spec = sp; break; }
+        }
+        if (!ver) throw new Error('内容超过二维码容量上限（2953 字节），请减少节点或改用文件下载');
+
+        var totalDataCw = spec[2] * spec[3] + spec[4] * spec[5];
+        var bits = [];
+        function pushBits(val, len) {
+          for (var i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+        }
+        pushBits(0x4, 4);
+        pushBits(utf8.length, ver <= 9 ? 8 : 16);
+        for (var bIdx = 0; bIdx < utf8.length; bIdx++) pushBits(utf8[bIdx], 8);
+        pushBits(0, Math.min(4, totalDataCw * 8 - bits.length));
+        while (bits.length % 8 !== 0) bits.push(0);
+        var dataBytes = [];
+        for (var i = 0; i < bits.length; i += 8) {
+          var byteVal = 0;
+          for (var j = 0; j < 8; j++) byteVal = (byteVal << 1) | bits[i + j];
+          dataBytes.push(byteVal);
+        }
+        var padToggle = 0;
+        while (dataBytes.length < totalDataCw) {
+          dataBytes.push(padToggle ? 0x11 : 0xec);
+          padToggle ^= 1;
+        }
+
+        var gfExp = new Array(512), gfLog = new Array(256), x = 1;
+        for (var i = 0; i < 255; i++) {
+          gfExp[i] = x; gfLog[x] = i; x <<= 1;
+          if (x & 0x100) x ^= 0x11d;
+        }
+        for (var i = 255; i < 512; i++) gfExp[i] = gfExp[i - 255];
+        function gfMul(a, b) { return (a === 0 || b === 0) ? 0 : gfExp[gfLog[a] + gfLog[b]]; }
+        function rsGenPoly(deg) {
+          var p = [1];
+          for (var i = 0; i < deg; i++) {
+            var next = new Array(p.length + 1).fill(0), factor = gfExp[i];
+            for (var j = 0; j < p.length; j++) { next[j] ^= p[j]; next[j + 1] ^= gfMul(p[j], factor); }
+            p = next;
+          }
+          return p;
+        }
+        function rsEncode(data, ecLen) {
+          var gen = rsGenPoly(ecLen), rem = new Array(ecLen).fill(0);
+          for (var i = 0; i < data.length; i++) {
+            var factor = data[i] ^ rem[0];
+            rem.shift(); rem.push(0);
+            for (var j = 0; j < ecLen; j++) rem[j] ^= gfMul(gen[j + 1], factor);
+          }
+          return rem;
+        }
+
+        var ecLen = spec[1], dataBlocks = [], ecBlocks = [], offset = 0;
+        for (var g = 0; g < 2; g++) {
+          var count = g === 0 ? spec[2] : spec[4], dLen = g === 0 ? spec[3] : spec[5];
+          for (var b = 0; b < count; b++) {
+            var blk = dataBytes.slice(offset, offset + dLen);
+            offset += dLen;
+            dataBlocks.push(blk);
+            ecBlocks.push(rsEncode(blk, ecLen));
+          }
+        }
+        var finalCw = [], maxDLen = Math.max(spec[3], spec[5]);
+        for (var i = 0; i < maxDLen; i++) {
+          for (var b = 0; b < dataBlocks.length; b++) if (i < dataBlocks[b].length) finalCw.push(dataBlocks[b][i]);
+        }
+        for (var i = 0; i < ecLen; i++) {
+          for (var b = 0; b < ecBlocks.length; b++) finalCw.push(ecBlocks[b][i]);
+        }
+
+        var size = ver * 4 + 17, modules = [], isFunc = [];
+        for (var r = 0; r < size; r++) {
+          modules.push(new Array(size).fill(false));
+          isFunc.push(new Array(size).fill(false));
+        }
+        function setFunc(r, c, dark) {
+          if (r >= 0 && r < size && c >= 0 && c < size) { modules[r][c] = !!dark; isFunc[r][c] = true; }
+        }
+        function drawFinder(r, c) {
+          for (var dy = -1; dy <= 7; dy++) {
+            for (var dx = -1; dx <= 7; dx++) {
+              var dist = Math.max(Math.abs(dx - 3), Math.abs(dy - 3));
+              setFunc(r + dy, c + dx, dist !== 2 && dist !== 4);
+            }
+          }
+        }
+        drawFinder(0, 0); drawFinder(0, size - 7); drawFinder(size - 7, 0);
+        for (var i = 0; i < size; i++) {
+          if (!isFunc[6][i]) setFunc(6, i, i % 2 === 0);
+          if (!isFunc[i][6]) setFunc(i, 6, i % 2 === 0);
+        }
+        if (ver >= 2) {
+          var numAlign = Math.floor(ver / 7) + 2;
+          var step = ver === 32 ? 26 : Math.ceil((ver * 4 + 4) / (numAlign * 2 - 2)) * 2;
+          var coords = [6];
+          for (var pos = size - 7; coords.length < numAlign; pos -= step) coords.splice(1, 0, pos);
+          for (var i = 0; i < coords.length; i++) {
+            for (var j = 0; j < coords.length; j++) {
+              if ((i === 0 && j === 0) || (i === 0 && j === coords.length - 1) || (i === coords.length - 1 && j === 0)) continue;
+              for (var dy = -2; dy <= 2; dy++) {
+                for (var dx = -2; dx <= 2; dx++) setFunc(coords[i] + dy, coords[j] + dx, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+              }
+            }
+          }
+        }
+        for (var i = 0; i <= 8; i++) {
+          if (i !== 6) {
+            if (!isFunc[8][i]) setFunc(8, i, false);
+            if (!isFunc[i][8]) setFunc(i, 8, false);
+          }
+        }
+        for (var i = 0; i < 8; i++) {
+          setFunc(8, size - 1 - i, false);
+          if (i < 7) setFunc(size - 1 - i, 8, false);
+        }
+        setFunc(size - 8, 8, true);
+        if (ver >= 7) {
+          var rem = ver;
+          for (var i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+          var vBits = (ver << 12) | rem;
+          for (var i = 0; i < 18; i++) {
+            var bit = ((vBits >>> i) & 1) !== 0;
+            var a = size - 11 + (i % 3), b = Math.floor(i / 3);
+            setFunc(b, a, bit); setFunc(a, b, bit);
+          }
+        }
+        var bitIdx = 0, totalBits = finalCw.length * 8;
+        for (var right = size - 1; right >= 1; right -= 2) {
+          if (right === 6) right = 5;
+          for (var vert = 0; vert < size; vert++) {
+            for (var j = 0; j < 2; j++) {
+              var col = right - j;
+              var upward = ((right + 1) & 2) === 0;
+              var row = upward ? (size - 1 - vert) : vert;
+              if (!isFunc[row][col] && bitIdx < totalBits) {
+                modules[row][col] = ((finalCw[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1) !== 0;
+                bitIdx++;
+              }
+            }
+          }
+        }
+        for (var r = 0; r < size; r++) {
+          for (var c = 0; c < size; c++) {
+            if (!isFunc[r][c] && ((r + c) % 2 === 0)) modules[r][c] = !modules[r][c];
+          }
+        }
+        var fmtData = 8, fRem = fmtData;
+        for (var i = 0; i < 10; i++) fRem = (fRem << 1) ^ ((fRem >>> 9) * 0x537);
+        var fmtBits = ((fmtData << 10) | fRem) ^ 0x5412;
+        for (var i = 0; i <= 5; i++) setFunc(8, i, ((fmtBits >>> i) & 1) !== 0);
+        setFunc(8, 7, ((fmtBits >>> 6) & 1) !== 0);
+        setFunc(8, 8, ((fmtBits >>> 7) & 1) !== 0);
+        setFunc(7, 8, ((fmtBits >>> 8) & 1) !== 0);
+        for (var i = 9; i < 15; i++) setFunc(14 - i, 8, ((fmtBits >>> i) & 1) !== 0);
+        for (var i = 0; i < 8; i++) setFunc(8, size - 1 - i, ((fmtBits >>> i) & 1) !== 0);
+        for (var i = 8; i < 15; i++) setFunc(size - 15 + i, 8, ((fmtBits >>> i) & 1) !== 0);
+        setFunc(size - 8, 8, true);
+        return { matrix: modules, version: ver, byteLength: utf8.length };
+      }
+
+      function renderQrSvgString(text) {
+        var qr = createQrMatrix(text);
+        var mat = qr.matrix;
+        var n = mat.length;
+        var margin = 3;
+        var total = n + margin * 2;
+        var pathParts = [];
+        for (var r = 0; r < n; r++) {
+          for (var c = 0; c < n; c++) {
+            if (mat[r][c]) pathParts.push('M' + (c + margin) + ',' + (r + margin) + 'h1v1h-1z');
+          }
+        }
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + total + ' ' + total + '" shape-rendering="crispEdges">' +
+          '<rect width="100%" height="100%" fill="#ffffff"/>' +
+          '<path d="' + pathParts.join('') + '" fill="#0f172a"/>' +
+          '</svg>';
+        return { svg: svg, version: qr.version, byteLength: qr.byteLength };
+      }
+
+      function encodeBase64UrlUtf8(str) {
+        var bytes = new TextEncoder().encode(str);
+        var bin = '';
+        for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+
+      function decodeBase64UrlUtf8(b64url) {
+        var b64 = String(b64url).replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        var bin = atob(b64);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new TextDecoder().decode(bytes);
+      }
+
+      function tryLoadFromUrlHash() {
+        try {
+          var h = window.location.hash || '';
+          var m = h.match(/(?:^#|&)cfg=([A-Za-z0-9_-]+)/);
+          if (!m) return false;
+          var jsonStr = decodeBase64UrlUtf8(m[1]);
+          var obj = JSON.parse(jsonStr);
+          applyImportedObject(obj);
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+          }
+          setTimeout(function () {
+            showToast('已从扫码同步链接载入配置（地址栏锚点已自动擦除保护隐私）');
+          }, 120);
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function buildNodeStandardUri(node) {
+        if (!node) return '';
+        var scheme = node.tls ? 'https' : (node.type === 'socks5' ? 'socks5' : 'http');
+        var auth = '';
+        if (node.username || node.password) {
+          auth = encodeURIComponent(node.username || '') + ':' + encodeURIComponent(node.password || '') + '@';
+        }
+        return scheme + '://' + auth + node.server + ':' + node.port + '#' + encodeURIComponent(node.name || '🏠IP');
+      }
 
       var toastTimer = null;
       function showToast(msg) {
@@ -2651,6 +3126,25 @@
           hintEl.innerHTML = '用法：保存为仓库根目录 <code>flclash-credentials.json</code>（已被 Git 忽略），运行 <code>node build-flclash.js</code> 生成手机端私有脚本。';
           var credObj = { config: Object.assign({ mode: 'flclash' }, cfg) };
           codeEl.textContent = JSON.stringify(credObj, null, 2);
+        } else if (ui.exportFormat === 'bundle') {
+          hintEl.innerHTML = '用法：免 Node 命令行！直接复制或下载整份 <code>.js</code>，在 Clash Party 或 FlClash「覆写 → 新建脚本」中导入并启用。';
+          if (smartJsSourceCache) {
+            try {
+              var fullScript = buildSingleFileOverrideScript(smartJsSourceCache, ui.minimalDiff, ui.maskSecrets);
+              codeEl.textContent = fullScript.slice(0, 2600) + '\n\n// ... [已内联完整 smart.js 主逻辑，共 ' + fullScript.length + ' 字符，点击下方复制或下载获取全文] ...';
+            } catch (err) {
+              codeEl.textContent = '// 合成失败：' + err.message;
+            }
+          } else {
+            codeEl.textContent = '// 正在加载同源 smart.js 模板...';
+            fetchSmartJsTemplate().then(function () {
+              if (ui.exportFormat === 'bundle') renderExportCode();
+            }).catch(function (err) {
+              if (ui.exportFormat === 'bundle') {
+                codeEl.textContent = '// 预览提示：当前离线环境未能自动拉取 smart.js（' + err.message + '）\n// 部署到 GitHub Pages 后与 smart.js 同源即可一键打包单文件覆写脚本。';
+              }
+            });
+          }
         } else {
           hintEl.innerHTML = '用法：仅在不使用覆写 YAML 时，替换 <code>smart.js</code> 第 0 部分顶部的 <code>const USER_CONFIG = {};</code>。';
           codeEl.textContent = 'const USER_CONFIG = ' + JSON.stringify(cfg, null, 2) + ';';
@@ -3321,7 +3815,16 @@
           renderExportCode();
         });
 
-        document.getElementById('btnCopyCode').addEventListener('click', function () {
+        document.getElementById('btnCopyCode').addEventListener('click', async function () {
+          if (ui.exportFormat === 'bundle') {
+            try {
+              var tpl = await fetchSmartJsTemplate();
+              copyText(buildSingleFileOverrideScript(tpl, ui.minimalDiff, false));
+            } catch (err) {
+              showToast(err.message);
+            }
+            return;
+          }
           var built = buildExportObject(ui.minimalDiff, false);
           var text = '';
           if (ui.exportFormat === 'yaml') {
@@ -3336,12 +3839,22 @@
           copyText(text);
         });
 
-        document.getElementById('btnDownloadCode').addEventListener('click', function () {
+        document.getElementById('btnDownloadCode').addEventListener('click', async function () {
           var built = buildExportObject(ui.minimalDiff, false);
           var filename = 'x-smart.yaml';
           var mime = 'text/yaml;charset=utf-8';
           var content = '';
-          if (ui.exportFormat === 'yaml') {
+          if (ui.exportFormat === 'bundle') {
+            try {
+              var tpl = await fetchSmartJsTemplate();
+              filename = state.mode === 'flclash' ? 'flclash-private.js' : 'smart-custom.js';
+              mime = 'text/javascript;charset=utf-8';
+              content = buildSingleFileOverrideScript(tpl, ui.minimalDiff, false);
+            } catch (err) {
+              showToast(err.message);
+              return;
+            }
+          } else if (ui.exportFormat === 'yaml') {
             filename = 'x-smart.yaml';
             content = Object.keys(built.config).length === 0
               ? 'x-smart: {}\n'
@@ -3399,6 +3912,348 @@
           }
         });
 
+
+        // Local Clash Client Connector & DeepLink Importer
+        var localClashModal = document.getElementById('localClashModal');
+        var savedClashApi = localStorage.getItem('smart_clash_api_url') || 'http://127.0.0.1:9090';
+        var savedSubUrl = localStorage.getItem('smart_sub_import_url') || '';
+        document.getElementById('clashApiUrl').value = savedClashApi;
+        document.getElementById('schemeSubUrl').value = savedSubUrl;
+        document.getElementById('qrSubUrlInput').value = savedSubUrl;
+
+        function openLocalClashModal() { localClashModal.classList.add('open'); }
+        function closeLocalClashModal() { localClashModal.classList.remove('open'); }
+        document.getElementById('btnOpenLocalClash').addEventListener('click', openLocalClashModal);
+        document.getElementById('btnQuickLocalClash').addEventListener('click', openLocalClashModal);
+        document.getElementById('btnCloseLocalClash').addEventListener('click', closeLocalClashModal);
+
+        document.querySelectorAll('[data-api-port]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            document.getElementById('clashApiUrl').value = 'http://127.0.0.1:' + btn.getAttribute('data-api-port');
+          });
+        });
+
+        function getClashApiHeaders() {
+          var secret = document.getElementById('clashApiSecret').value.trim();
+          var h = { 'Content-Type': 'application/json' };
+          if (secret) h['Authorization'] = 'Bearer ' + secret;
+          return h;
+        }
+
+        function getClashApiBase() {
+          var raw = document.getElementById('clashApiUrl').value.trim().replace(/\/+$/, '');
+          if (!/^https?:\/\//i.test(raw)) raw = 'http://' + raw;
+          localStorage.setItem('smart_clash_api_url', raw);
+          return raw;
+        }
+
+        async function connectAndInspectLocalClash() {
+          var base = getClashApiBase();
+          var headers = getClashApiHeaders();
+          var badge = document.getElementById('clashApiBadge');
+          var dot = document.getElementById('clashConnDot');
+          var topText = document.getElementById('clashConnBtnText');
+          var panel = document.getElementById('clashLivePanel');
+          badge.className = 'badge badge-amber';
+          badge.textContent = '连接中…';
+
+          try {
+            var verRes = await fetch(base + '/version', { headers: headers });
+            if (!verRes.ok) throw new Error('HTTP ' + verRes.status + (verRes.status === 401 ? '（Secret 密钥错误或缺失）' : ''));
+            var verData = await verRes.json();
+            var cfgRes = await fetch(base + '/configs', { headers: headers });
+            var cfgData = cfgRes.ok ? await cfgRes.json() : {};
+            var prxRes = await fetch(base + '/proxies', { headers: headers });
+            var prxData = prxRes.ok ? await prxRes.json() : { proxies: {} };
+
+            badge.className = 'badge badge-emerald';
+            badge.textContent = '已连接 ' + (verData.meta ? 'Mihomo ' : 'Clash ') + (verData.version || '');
+            dot.classList.add('connected');
+            topText.textContent = '已连 Clash (' + (cfgData.mode || 'rule') + ')';
+            panel.style.display = 'flex';
+
+            var curMode = String(cfgData.mode || 'rule').toLowerCase();
+            var tunOn = !!(cfgData.tun && cfgData.tun.enable);
+            document.getElementById('clashCoreSummary').textContent =
+              '内核: ' + (verData.version || 'unknown') +
+              ' | 模式: ' + curMode +
+              ' | mixed-port: ' + (cfgData['mixed-port'] || '-') +
+              ' | TUN: ' + (tunOn ? '已开启' : '关闭');
+
+            var btnRule = document.getElementById('btnForceRuleMode');
+            btnRule.style.display = curMode !== 'rule' ? 'inline-flex' : 'none';
+
+            // Extract real leaf proxy nodes vs groups
+            var proxiesMap = prxData.proxies || {};
+            var groupTypes = ['Selector', 'URLTest', 'Fallback', 'LoadBalance', 'Relay', 'Direct', 'Reject', 'RejectDrop', 'Pass', 'Compatible'];
+            var leafNodes = [];
+            Object.keys(proxiesMap).forEach(function (k) {
+              var item = proxiesMap[k];
+              if (!item || groupTypes.indexOf(item.type) >= 0 || k === 'GLOBAL') return;
+              leafNodes.push(item);
+            });
+
+            var patRe = null;
+            try { patRe = new RegExp(state.residential.nodePattern); } catch (e) {}
+            leafNodes.sort(function (a, b) {
+              var aHit = patRe && patRe.test(a.name) ? 1 : 0;
+              var bHit = patRe && patRe.test(b.name) ? 1 : 0;
+              return bHit - aHit;
+            });
+
+            document.getElementById('clashNodeCountLabel').textContent = leafNodes.length + ' 个已加载节点（点击即可锁定为 primary）';
+            var grid = document.getElementById('clashLiveNodesGrid');
+            grid.innerHTML = '';
+            leafNodes.slice(0, 60).forEach(function (nd) {
+              var isResi = patRe ? patRe.test(nd.name) : false;
+              var isCurPrimary = state.residential.primary === nd.name;
+              var btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn btn-sm mono';
+              if (isCurPrimary) {
+                btn.style.borderColor = 'var(--emerald)';
+                btn.style.background = 'var(--emerald-soft)';
+              } else if (isResi) {
+                btn.style.borderColor = 'var(--primary)';
+                btn.style.background = 'var(--primary-soft)';
+              }
+              btn.textContent = (isResi ? '🏠 ' : '') + nd.name + (isCurPrimary ? ' ✓' : '');
+              btn.addEventListener('click', function () {
+                state.residential.primary = nd.name;
+                syncAndRender();
+                connectAndInspectLocalClash();
+                showToast('已从本地 Clash 锁定主力节点：' + nd.name);
+              });
+              grid.appendChild(btn);
+            });
+
+            // Show live key group selections
+            var watchGroups = [state.residential.group || '住宅出口', state.residential.upstream.group || '前置-亚洲', 'AI', 'AUTO'];
+            var groupSummaries = [];
+            watchGroups.forEach(function (gName) {
+              if (proxiesMap[gName] && proxiesMap[gName].now) {
+                groupSummaries.push(gName + ' → ' + proxiesMap[gName].now);
+              }
+            });
+            document.getElementById('clashGroupsStatus').textContent = groupSummaries.length
+              ? ('当前活跃策略组出口：' + groupSummaries.join('  |  '))
+              : '提示：本地 Clash 当前尚未加载 smart.js 分组（导入覆写并重载后即可在此查看实时分组落点）';
+
+            showToast('已连接本地 Clash 内核');
+          } catch (err) {
+            badge.className = 'badge badge-rose';
+            badge.textContent = '连接失败';
+            dot.classList.remove('connected');
+            panel.style.display = 'none';
+            showToast('连接本地 Clash 失败：请确认已开启外部控制端口（' + err.message + '）');
+          }
+        }
+
+        document.getElementById('btnConnectClash').addEventListener('click', connectAndInspectLocalClash);
+
+        document.getElementById('btnForceRuleMode').addEventListener('click', async function () {
+          try {
+            var res = await fetch(getClashApiBase() + '/configs', {
+              method: 'PATCH',
+              headers: getClashApiHeaders(),
+              body: JSON.stringify({ mode: 'rule' })
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            showToast('已将本地内核切回 Rule 规则模式');
+            connectAndInspectLocalClash();
+          } catch (err) {
+            showToast('切换模式失败：' + err.message);
+          }
+        });
+
+        document.getElementById('btnReloadClashCore').addEventListener('click', async function () {
+          try {
+            var res = await fetch(getClashApiBase() + '/configs?force=true', {
+              method: 'PUT',
+              headers: getClashApiHeaders(),
+              body: JSON.stringify({ path: '', payload: '' })
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            showToast('已通知本地内核重新加载配置');
+            setTimeout(connectAndInspectLocalClash, 600);
+          } catch (err) {
+            showToast('重载请求失败：' + err.message);
+          }
+        });
+
+        document.querySelectorAll('[data-launch-scheme]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var subUrl = document.getElementById('schemeSubUrl').value.trim();
+            var subName = document.getElementById('schemeSubName').value.trim() || 'SmartProxy';
+            if (!subUrl || !/^https?:\/\//i.test(subUrl)) {
+              showToast('请先填入以 http:// 或 https:// 开头的订阅链接');
+              return;
+            }
+            localStorage.setItem('smart_sub_import_url', subUrl);
+            document.getElementById('qrSubUrlInput').value = subUrl;
+            var scheme = btn.getAttribute('data-launch-scheme');
+            var deepLink = scheme + '://install-config?url=' + encodeURIComponent(subUrl) + '&name=' + encodeURIComponent(subName);
+            window.location.href = deepLink;
+            showToast('正在唤起 ' + scheme + ':// 客户端导入订阅…');
+          });
+        });
+
+        document.getElementById('btnDownloadSingleJs').addEventListener('click', async function () {
+          try {
+            var tpl = await fetchSmartJsTemplate();
+            var content = buildSingleFileOverrideScript(tpl, ui.minimalDiff, false);
+            var filename = state.mode === 'flclash' ? 'flclash-private.js' : 'smart-custom.js';
+            var blob = new Blob([content], { type: 'text/javascript;charset=utf-8' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 500);
+            showToast('已下载单文件完整覆写脚本 ' + filename);
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+
+        document.getElementById('btnCopySingleJs').addEventListener('click', async function () {
+          try {
+            var tpl = await fetchSmartJsTemplate();
+            copyText(buildSingleFileOverrideScript(tpl, ui.minimalDiff, false));
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+
+        // QR Code Modal & Multi-Mode Offline Renderer
+        var qrImportModal = document.getElementById('qrImportModal');
+        var qrState = { mode: 'sync', currentPayload: '', currentSvg: '' };
+
+        function refreshQrModalView() {
+          document.getElementById('qrCtrlSync').style.display = qrState.mode === 'sync' ? 'flex' : 'none';
+          document.getElementById('qrCtrlClient').style.display = qrState.mode === 'client' ? 'flex' : 'none';
+          document.getElementById('qrCtrlNode').style.display = qrState.mode === 'node' ? 'flex' : 'none';
+
+          var stage = document.getElementById('qrSvgStage');
+          var meta = document.getElementById('qrMetaInfo');
+          var payload = '';
+
+          if (qrState.mode === 'sync') {
+            var includeSecrets = document.getElementById('chkQrIncludeSecrets').checked;
+            var built = buildExportObject(true, false);
+            var cfgToSync = JSON.parse(JSON.stringify(built.config));
+            if (state.mode === 'flclash') cfgToSync.mode = 'flclash';
+            if (!includeSecrets && cfgToSync.residential && Array.isArray(cfgToSync.residential.nodes)) {
+              cfgToSync.residential.nodes.forEach(function (n) { delete n.password; });
+            }
+            var basePageUrl = window.location.href.split('#')[0];
+            payload = basePageUrl + '#cfg=' + encodeBase64UrlUtf8(JSON.stringify(cfgToSync));
+          } else if (qrState.mode === 'client') {
+            var rawSub = document.getElementById('qrSubUrlInput').value.trim();
+            if (rawSub) localStorage.setItem('smart_sub_import_url', rawSub);
+            var schemeMode = document.getElementById('qrClientScheme').value;
+            if (!rawSub) {
+              stage.innerHTML = '<div class="field-hint" style="padding:36px 12px; text-align:center;">请先在上方粘贴订阅链接（如 Xuker 短链）以生成客户端导入二维码</div>';
+              meta.textContent = '等待输入订阅 URL';
+              qrState.currentPayload = '';
+              qrState.currentSvg = '';
+              return;
+            }
+            payload = schemeMode === 'raw'
+              ? rawSub
+              : (schemeMode + '://install-config?url=' + encodeURIComponent(rawSub) + '&name=SmartProxy');
+          } else if (qrState.mode === 'node') {
+            var sel = document.getElementById('qrNodeSelect');
+            if (!state.residential.nodes.length) {
+              stage.innerHTML = '<div class="field-hint" style="padding:36px 12px; text-align:center;">当前尚未在「家宽节点凭据」中添加自备节点</div>';
+              meta.textContent = '无自备家宽节点';
+              qrState.currentPayload = '';
+              qrState.currentSvg = '';
+              return;
+            }
+            var idx = Math.max(0, Math.min(state.residential.nodes.length - 1, Number(sel.value) || 0));
+            payload = buildNodeStandardUri(state.residential.nodes[idx]);
+          }
+
+          try {
+            var rendered = renderQrSvgString(payload);
+            stage.innerHTML = rendered.svg;
+            meta.textContent = 'QR v' + rendered.version + ' · ' + rendered.byteLength + ' 字节 · 纯本地离线生成';
+            qrState.currentPayload = payload;
+            qrState.currentSvg = rendered.svg;
+          } catch (err) {
+            stage.innerHTML = '<div class="field-hint" style="padding:28px 10px; color:#e11d48;">' + escapeHtml(err.message) + '</div>';
+            meta.textContent = '超出单张二维码上限';
+            qrState.currentPayload = payload;
+            qrState.currentSvg = '';
+          }
+        }
+
+        function populateQrNodeSelect() {
+          var sel = document.getElementById('qrNodeSelect');
+          sel.innerHTML = '';
+          state.residential.nodes.forEach(function (nd, idx) {
+            var opt = document.createElement('option');
+            opt.value = String(idx);
+            opt.textContent = nd.name + ' (' + (nd.tls ? 'https' : nd.type) + '://' + nd.server + ':' + nd.port + ')';
+            sel.appendChild(opt);
+          });
+        }
+
+        function openQrImportModal() {
+          populateQrNodeSelect();
+          qrImportModal.classList.add('open');
+          refreshQrModalView();
+        }
+        function closeQrImportModal() { qrImportModal.classList.remove('open'); }
+
+        document.getElementById('btnOpenQrModal').addEventListener('click', openQrImportModal);
+        document.getElementById('btnQuickQr').addEventListener('click', openQrImportModal);
+        document.getElementById('btnCloseQrModal').addEventListener('click', closeQrImportModal);
+
+        document.getElementById('qrModeTabs').addEventListener('click', function (e) {
+          var btn = e.target.closest('.export-tab');
+          if (!btn) return;
+          qrState.mode = btn.getAttribute('data-qrmode');
+          document.querySelectorAll('#qrModeTabs .export-tab').forEach(function (t) {
+            t.classList.toggle('active', t === btn);
+          });
+          populateQrNodeSelect();
+          refreshQrModalView();
+        });
+
+        document.getElementById('chkQrIncludeSecrets').addEventListener('change', refreshQrModalView);
+        document.getElementById('qrSubUrlInput').addEventListener('input', refreshQrModalView);
+        document.getElementById('qrClientScheme').addEventListener('change', refreshQrModalView);
+        document.getElementById('qrNodeSelect').addEventListener('change', refreshQrModalView);
+
+        document.getElementById('btnCopyQrPayload').addEventListener('click', function () {
+          if (!qrState.currentPayload) {
+            showToast('当前没有可复制的二维码链接');
+            return;
+          }
+          copyText(qrState.currentPayload);
+        });
+
+        document.getElementById('btnDownloadQrSvg').addEventListener('click', function () {
+          if (!qrState.currentSvg) {
+            showToast('当前没有可下载的二维码');
+            return;
+          }
+          var blob = new Blob([qrState.currentSvg], { type: 'image/svg+xml;charset=utf-8' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'smart-config-' + qrState.mode + '-qr.svg';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 500);
+          showToast('已下载二维码 SVG');
+        });
+
         // Reset Modal
         var resetModal = document.getElementById('resetModal');
         document.getElementById('btnOpenReset').addEventListener('click', function () {
@@ -3418,7 +4273,9 @@
 
       safeLoadLocal();
       bindEvents();
-      syncAndRender();
+      if (!tryLoadFromUrlHash()) {
+        syncAndRender();
+      }
     })();
   </script>
 </body>

@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'tools/smart-configurator.html'
+      - 'smart.js'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -29,6 +30,7 @@ jobs:
         run: |
           mkdir -p _site
           cp tools/smart-configurator.html _site/index.html
+          cp smart.js _site/smart.js
           touch _site/.nojekyll
           echo "artifact_name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
