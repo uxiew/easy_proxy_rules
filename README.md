@@ -65,8 +65,9 @@ curl -x http://127.0.0.1:7865 -s -A Mozilla/5.0 https://api.ip.sb/geoip
 
 ## 自定义配置
 
-所有功能开关与住宅凭据**无需修改 `smart.js`**，桌面端与手机端共用完全一致的键名与配置结构：
+所有功能开关与住宅凭据**无需修改 `smart.js`**，桌面端与手机端共用完全一致的键名与配置结构（内置跨项依赖自动联动与冲突自检）：
 
+- **可视化生成（推荐）**：直接访问在线版 [**smart.js 可视化配置器**](https://uxiew.github.io/easy_proxy_rules/)（纯浏览器本地运行，不上传任何凭据），或用浏览器打开本地离线单文件 [`tools/smart-configurator.html`](tools/smart-configurator.html)，图形化勾选、粘贴服务商一行串、预览实时分流拓扑与联动校验后，一键复制或下载下方三种格式配置。
 - **桌面端（Clash Party）**：写在排在 `smart.js` **之前**的本地覆写 YAML 的 `x-smart:` 下（注意键名不带 `+`），参考模板 [`x-smart.example.yaml`](x-smart.example.yaml)。
 - **手机端（FlClash）**：写在本地 `flclash-credentials.json` 的 `config` 字段下，构建时自动注入为顶层 `USER_CONFIG`。
 
@@ -111,8 +112,9 @@ x-smart:
 | 我想… | 查看文档 |
 | --- | --- |
 | 第一次接入 / 验证链路 | [快速开始](docs/getting-started.md) |
+| 图形化生成配置 / 检查跨项依赖冲突 | [在线可视化配置器](https://uxiew.github.io/easy_proxy_rules/) / [离线本地版](tools/smart-configurator.html) |
 | 修改配置项（住宅 / DNS / WebRTC / 分流） | [配置项详解](docs/configuration.md) |
-| 查阅 `x-smart` / `USER_CONFIG` 完整键表 | [自定义配置](docs/custom-config.md) |
+| 查阅 `x-smart` / `USER_CONFIG` 键表与联动规则 | [自定义配置](docs/custom-config.md) |
 | 理解端口、策略组与规则文件 | [端口、分组与文件结构](docs/architecture.md) |
 | 排查「规则写对了但一直转圈」 | [流量怎么进内核](docs/traffic-entry.md) |
 | 接入 Claude Code / 桌面与移动端防封清单 | [客户端接入与防封注意事项](docs/clients.md) |
@@ -169,9 +171,10 @@ bun scripts/quit-clash-party.ts                   # 完全退出 Clash Party 并
 ## 文件结构
 
 ```text
-smart.js                  主覆写脚本：策略组与分流规则生成
+smart.js                  主覆写脚本：策略组、配置联动自检与分流规则生成
 flclash.js                手机端单文件覆写（占位符版，构建生成）
 build-flclash.js          手机端构建脚本与自检
+tools/                    离线单文件可视化配置器（smart-configurator.html）
 ruleset/                  域名与 IP 规则集（ai-strict / ai.yaml / residential / …）
 docs/                     分项详细文档
 claude-guard/             Claude Code 终端启动守卫与环境体检

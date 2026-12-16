@@ -16,17 +16,17 @@
 | ------------------------------ | --------------- | ---------------------------------------------------------------------------------------------------- |
 | `residential.enabled`          | `true`          | 住宅出口三态开关：`true` = 有家宽（默认）；`false` = **没有家宽**（两组不生成、住宅节点移除、规则改投 `AI`）；`'auto'` = 看运行时有没有住宅节点（`residential.nodes` 或有名字命中 `nodePattern` 的节点），看不到即按无家宽处理；占位符版 `flclash.js` 用的就是它。见下文「没有家宽怎么办」 |
 | `residential.nodes`            | `[]`            | 住宅节点凭据，桌面 / 手机同一个位置。每项 `{ name, type?, server, port, username, password, … }`，或直接写一行串（`socks5://u:p@h:port`、`h:port:user:pass#名字`，见 [custom-config](custom-config.md#节点可以只贴一行串)）；`dialer-proxy` 由脚本补；`primary` 留空时锁第一台 |
-| `residential.aiStrict`         | `true`          | AI 服务商走住宅（推荐）                                                                                        |
+| `residential.aiStrict`         | `true`          | AI 服务商走住宅（推荐；开启 `allAI` 时会自动联动保持开启）                                                                 |
 | `residential.allAI`            | `false`         | 整个 `forAI` 走住宅——**别开**，`ai.yaml` 里有 `DOMAIN-REGEX,google.*`，会连 `googlevideo.com`（YouTube 视频流）一起烧住宅流量 |
 | `appProxy.ports`              | `[7865 → 住宅出口]` | 专用端口列表：端口整体绑到指定组/节点，跳过规则。见 [应用级分流](traffic-entry.md)                                                                    |
-| `appProxy.processes`          | **按组映射，14 条**：`住宅出口` 7 条（WhatsApp / Talkatone / ChatGPT / Claude 包名 + `Claude.app` / `claude` CLI / `ChatGPT.app` 路径正则）、`AI` 3 条（Antigravity / agy / devin-cli）、`US` 4 条（Wise `com.transferwise.android` + Twitter / Cash App / Quetta） | 进程/包名规则，插在 `rules` 最前。键是出口组名，值是包名/路径列表；旧数组写法仍兼容。**银行 App 不适用**，见 [应用级分流](traffic-entry.md#应用级分流指定应用走指定组) |
+| `appProxy.processes`          | **按组映射，17 条**：`住宅出口` 8 条（FluxDO / WhatsApp / Talkatone / ChatGPT / Claude 包名 + `Claude.app` / `claude` CLI / `ChatGPT.app` 路径正则）、`AI` 3 条（Antigravity / agy / devin-cli）、`US` 6 条（`Cue.app` / Wise / Twitter / Cash App / Quetta / Manus） | 进程/包名规则，插在 `rules` 最前。键是出口组名，值是包名/路径列表；旧数组写法仍兼容。**银行 App 不适用**，见 [应用级分流](traffic-entry.md#应用级分流指定应用走指定组) |
 | `residential.escapeToAI`       | `false`         | 是否把 `AI` 放进「住宅出口」当手动逃生口。默认 `false` = 住宅挂了只能阻断，不会静默换机场 IP                                             |
-| `residential.dedicatedPort`    | `0`（已迁移）        | **旧字段**，仅兼容用：填非 0 值且 `appProxy.ports` 里没有 `residential-in` 时自动补一条                                   |
-| `residential.upstream.enabled` | `true`          | 建「前置-亚洲」组：住宅节点的 `dialer-proxy` 指向它                                                                   |
-| `residential.upstream.inject`  | `true`          | `dialer-proxy` 怎么处理：`'fill'`（默认，只补空的）/ `'strip'`（删掉，**仅人在海外且直连网关可达时**，人在国内直连会被墙，见 [坑 32](troubleshooting.md)）/ `'override'`（全改 `前置-亚洲`）/ `false`（一个字都不碰，连 `residential.nodes` 也不补）。前置组匹配不到节点时自动降级 `strip`。见下文「订阅自带住宅怎么接」 |
-| `residential.nodePattern`      | `🏠\|IP-\|家宽\|住宅\|静态\|[Rr]esi\|RESI\|[Ss]tatic\|STATIC\|[Ii][Ss][Pp]` | 住宅节点名匹配。既认自己命名的 `🏠`/`IP-` 前缀，也认**订阅自带**的「家宽 / 住宅 / 静态 / ISP / RESI」变体。匹配宽不危险——`pinOnly` 会锁死一台；但 `pinOnly: false` 时必须收窄回 `🏠\|IP-`。见下文「家宽节点怎么认」 |
-| `residential.primary`          | `''`            | **主力**住宅节点 = 组内锁定的那一台。**只写节点名**：先完整匹配，再按 includes 匹配（须恰好命中 1 台）。留空 = 用 `prefer` 排第一台。FlClash 构建时自动填成注入的主节点。见下文「锁哪一台」 |
-| `residential.pinOnly`          | `true`          | **严格锁定**：`primary` 有值时组里只放这一台，其余住宅 IP 只注入、不进组 —— 指定 IP 挂了就是 `REJECT`，**不会**自动换到另一台住宅 IP。`false` = 全部住宅节点可选（旧行为） |
+| `residential.dedicatedPort`    | `0`（已迁移）        | **旧字段**，仅兼容用：填非 0 值时在依赖协调阶段自动折入 `appProxy.ports`                                                |
+| `residential.upstream.enabled` | `true`          | 建「前置-亚洲」组：住宅节点的 `dialer-proxy` 指向它（设 `false` 时自动联动关闭 `upstream.inject`）                            |
+| `residential.upstream.inject`  | `true`          | `dialer-proxy` 怎么处理：`'fill'`（默认，只补空的）/ `'strip'`（删掉，**仅人在海外且直连网关可达时**；无节点引用前置组时自动省去建组）/ `'override'`（全改 `前置-亚洲`）/ `false`（一个字都不碰）。前置组匹配不到节点时自动降级 `strip` |
+| `residential.nodePattern`      | `🏠\|IP-\|家宽\|住宅\|静态\|[Rr]esi\|RESI\|[Ss]tatic\|STATIC\|[Ii][Ss][Pp]` | 住宅节点名匹配。既认自己命名的 `🏠`/`IP-` 前缀，也认**订阅自带**的「家宽 / 住宅 / 静态 / ISP / RESI」变体。`pinOnly: false` 且未收窄正则时脚本会输出风险提醒 |
+| `residential.primary`          | `''`            | **主力**住宅节点 = 组内锁定的那一台（`pinOnly: false` 时作为默认首项排在首位并自动从收编池去重）。**只写节点名**：完整匹配优先，其次唯一子串命中 |
+| `residential.pinOnly`          | `true`          | **严格锁定**：`primary` 有值时组里只放这一台，其余住宅 IP 只注入、不进组 —— 指定 IP 挂了就是 `REJECT`，**不会**自动换到另一台住宅 IP。`false` = 全部住宅节点可选 |
 | `residential.pinMiss`          | `'reject'`      | 锁**不上**时（`primary` 命中 0 台或多台）：`'reject'` = 成员只剩 `REJECT`，AI 直接打不开；`'collect'` = 退回收编（默认选中订阅排序的第一台） |
 | `residential.prefer`           | `''`            | 没配 `primary` 时，把指定国家的住宅节点排到组首（`'JP'` / `'日本\|东京'`）。只重排不淘汰 |
 | `keepSubGroups`（顶层）        | `true`          | 保留订阅自带的策略组（名字不冲突时）。节点的 `dialer-proxy` 可能指向订阅自家组，丢掉它 = 内核 `Parse config error`，见 [坑 28](troubleshooting.md) |

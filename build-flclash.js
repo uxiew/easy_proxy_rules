@@ -426,12 +426,18 @@ function inspect(text, options) {
   } catch (error) {
     return [`main() 执行失败：${error.message}`];
   }
-  // 本次实际生效的地区配置（含 USER_CONFIG 覆盖）。默认路径仍用独立的
-  // REGION_GROUPS.order 断言；用户主动覆盖时改用其生效值，避免把合法收窄误报成漂移。
+  // 本次实际生效的地区配置与依赖校验结果（含 USER_CONFIG 覆盖）
   const runtimeRegion =
     typeof main.getRegionRuntime === 'function'
       ? main.getRegionRuntime()
       : { enabled: true, targets: {}, othersGroup: OTHERS_GROUP };
+  const diagnostics =
+    typeof main.getConfigDiagnostics === 'function'
+      ? main.getConfigDiagnostics()
+      : { linkages: [], warnings: [], errors: [], aiStaticToAI: [], residentialGroup: '住宅出口', upstreamGroup: '前置-亚洲', pinOnly: true, escapeToAI: false };
+  for (const err of diagnostics.errors || []) {
+    problems.push(`配置校验拦截：${err}`);
+  }
   const regionOverridden =
     JSON.stringify(runtimeRegion.targets) !== JSON.stringify(REGION_INFO.targets || {}) ||
     runtimeRegion.othersGroup !== OTHERS_GROUP;
@@ -513,23 +519,25 @@ function inspect(text, options) {
   if (iCn < 0) problems.push('缺少国内直连兜底（GEOSITE,cn 或 GEOIP,CN）');
   else if (iForAI >= 0 && iCn > iForAI) problems.push('国内直连排在 forAI 之后，国内站会被 AI 组接走');
 
-  // 住宅链语义：住宅组不许含 AI，前置组不许含 DIRECT
-  const residential = groups.find((group) => group.name === '住宅出口');
-  const upstream = groups.find((group) => group.name === '前置-亚洲');
-  if (residential && (residential.proxies || []).includes('AI')) {
-    problems.push('住宅出口组成员含 AI（会变成能切到机场共享 IP 的普通组）');
+  // 住宅链语义：默认（escapeToAI=false）住宅组不许含 AI，前置组不许含 DIRECT
+  const resiGroupName = diagnostics.residentialGroup || '住宅出口';
+  const upGroupName = diagnostics.upstreamGroup || '前置-亚洲';
+  const residential = groups.find((group) => group.name === resiGroupName);
+  const upstream = groups.find((group) => group.name === upGroupName);
+  if (residential && !diagnostics.escapeToAI && (residential.proxies || []).includes('AI')) {
+    problems.push(`${resiGroupName}组成员含 AI（会变成能切到机场共享 IP 的普通组）`);
   }
   if (residential) {
     const members = residential.proxies || [];
     // fail-closed：REJECT 必须在列，否则节点全挂时组变空 → 内核塞 COMPATIBLE = 直连
-    if (!members.includes('REJECT')) problems.push('住宅出口组没有 REJECT 兜底（节点挂了会组空/直连）');
+    if (!members.includes('REJECT')) problems.push(`${resiGroupName}组没有 REJECT 兜底（节点挂了会组空/直连）`);
     const resiMembers = members.filter((name) => !['REJECT', 'DIRECT', 'AI'].includes(name));
-    if (resiMembers.length > 1) {
-      problems.push(`住宅出口组里有多台住宅节点：${resiMembers.join(', ')}（出口 IP 会在它们之间漂移）`);
+    if (diagnostics.pinOnly !== false && resiMembers.length > 1) {
+      problems.push(`${resiGroupName}组在 pinOnly=true 下出现多台住宅节点：${resiMembers.join(', ')}（出口 IP 会在它们之间漂移）`);
     }
     if (options.expectPin) {
       if (members[0] !== options.expectPin) {
-        problems.push(`住宅出口首成员是「${members[0]}」，应为锁定的「${options.expectPin}」`);
+        problems.push(`${resiGroupName}首成员是「${members[0]}」，应为锁定的「${options.expectPin}」`);
       }
       if (residential['include-all-proxies']) {
         problems.push('锁定模式仍带 include-all-proxies（其它住宅节点会被内核收进组，等于没锁）');
@@ -537,10 +545,10 @@ function inspect(text, options) {
     }
   }
   if (upstream && (upstream.proxies || []).includes('DIRECT')) {
-    problems.push('前置-亚洲组成员含 DIRECT（等于拆掉跳板、可能裸连住宅 IP）');
+    problems.push(`${upGroupName}组成员含 DIRECT（等于拆掉跳板、可能裸连住宅 IP）`);
   }
   if (options.expectNoResidential && residential) {
-    problems.push('无家宽构建仍生成了「住宅出口」组');
+    problems.push(`无家宽构建仍生成了「${resiGroupName}」组`);
   }
 
   // AUTO / AI 的成员必须是「所有仍然存在的地区组，按国家顺序 + OT 收尾」
@@ -560,12 +568,16 @@ function inspect(text, options) {
     //      declared / order 查漏与查乱，才能发现「有人把地区从 targets 删了」这类漂移。
     //   2) 用户主动覆盖：用本次生效的 targets 作期望。此时「少几个地区」是用户的选择
     //      （例如只要 JP/US 保账号地域稳定），拿默认 order 去比对会误报。
+    const isRealRegionGroup = (k) => {
+      const rg = groups.find((g) => g.name === k);
+      return !!(rg && !(rg.type === 'select' && Array.isArray(rg.proxies) && rg.proxies[0] === 'AUTO'));
+    };
     const targetExcluded = new Set(regionOverridden ? [] : (EXCLUDED_BY_TARGET[name] || []));
     const defaultOrderForTarget = CANONICAL_ORDER.filter((k) => !targetExcluded.has(k));
     const defaultCoverageForTarget = DECLARED_REGIONS.filter((k) => !targetExcluded.has(k));
     const effectiveOrder = regionOverridden ? (runtimeRegion.targets[name] || []) : defaultOrderForTarget;
     const coverageKeys = regionOverridden ? effectiveOrder : defaultCoverageForTarget;
-    const missing = coverageKeys.filter((k) => nameSet.has(k) && !members.includes(k));
+    const missing = coverageKeys.filter((k) => isRealRegionGroup(k) && !members.includes(k));
     if (missing.length) problems.push(`${name} 未覆盖地区组：${missing.join(', ')}（出口会在国家之间漂移）`);
     for (const banned of targetExcluded) {
       if (members.includes(banned)) {
@@ -574,7 +586,7 @@ function inspect(text, options) {
     }
     // ⚠️ 默认路径不能拿 group.proxies 或 targets 当期望值：那样断言恒不报错，
     //    顺序被改乱也查不出来（实测漏拦过）。
-    const expectOrder = effectiveOrder.filter((k) => nameSet.has(k));
+    const expectOrder = effectiveOrder.filter((k) => isRealRegionGroup(k));
     const ordered = members.filter((m) => expectOrder.includes(m));
     if (expectOrder.length && ordered.join(',') !== expectOrder.join(',')) {
       problems.push(
@@ -595,29 +607,47 @@ function inspect(text, options) {
     }
   }
 
-  // 零双 IP 断言：住宅启用时，所有 aiStrict 服务的主站、安装包、静态 CDN 与遥测脚本均须命中住宅出口
+  // 零双 IP 断言：住宅启用时，核心主站/鉴权/遥测域名一律须命中住宅出口；
+  // 安装包与静态 CDN 默认同样须命中住宅出口，仅当用户显式配置 aiStaticToAI 时允许该静态域名走 AI。
   if (residential && !options.expectNoResidential) {
-    const zeroDualIpDomains = [
+    const coreZeroDualIpDomains = [
       'claude.ai',
       'api.anthropic.com',
-      'downloads.claude.ai',
       'challenges.cloudflare.com',
       'chatgpt.com',
-      'oaistatic.com',
-      'openaicom.imgix.net',
       'cursor.com',
-      'downloads.cursor.com',
-      'cursor-cdn.com',
       'poe.com',
-      'poecdn.net',
       'www.datadoghq-browser-agent.com',
       'browser.sentry-cdn.com',
     ];
-    for (const domain of zeroDualIpDomains) {
+    const staticAssetDomains = [
+      'downloads.claude.ai',
+      'oaistatic.com',
+      'openaicom.imgix.net',
+      'downloads.cursor.com',
+      'cursor-cdn.com',
+      'poecdn.net',
+    ];
+    const configuredStaticRules = Array.isArray(diagnostics.aiStaticToAI) ? diagnostics.aiStaticToAI : [];
+    const isExplicitlyStaticToAI = (domain) =>
+      configuredStaticRules.some((r) => {
+        const parts = String(r).split(',').map((s) => s.trim());
+        return parts.length >= 2 && domainMatches(parts[0].toUpperCase(), parts[1], domain);
+      });
+    for (const domain of coreZeroDualIpDomains) {
       const hit = firstHit(rules, sets, domain);
-      if (!hit || hit.policy !== '住宅出口') {
+      if (!hit || hit.policy !== resiGroupName) {
         problems.push(
-          `双 IP 风险：${domain} 未命中「住宅出口」（当前落点：${hit ? hit.policy : '无'}）`,
+          `双 IP 风险：核心域名 ${domain} 未命中「${resiGroupName}」（当前落点：${hit ? hit.policy : '无'}）`,
+        );
+      }
+    }
+    for (const domain of staticAssetDomains) {
+      const hit = firstHit(rules, sets, domain);
+      const expectedPolicy = isExplicitlyStaticToAI(domain) ? 'AI' : resiGroupName;
+      if (!hit || hit.policy !== expectedPolicy) {
+        problems.push(
+          `双 IP 风险：${domain} 未命中「${expectedPolicy}」（当前落点：${hit ? hit.policy : '无'}）`,
         );
       }
     }
@@ -739,12 +769,12 @@ if (fs.existsSync(credPath) && !process.argv.includes('--public')) {
       );
     }
   }
-  // 只有 smart.js 里 pinOnly 真的开着时，才断言「锁定」形态：
-  // pinOnly: false 是合法配置（全部住宅节点可选），不该被当成回归拦下来。
-  // 正则锚定行首两空格的**配置行**，避开注释里出现的 "pinOnly: true" 字样。
-  const pinOnlyOn = /^ {2}pinOnly:[ \t]*true\b/m.test(smart);
-  // primary 可能指向订阅自带的住宅节点，所以「对不上注入的节点」只提醒不拦。
-  const pinned = nodes.filter((n) => n.name === resi.primary)[0];
+  // 只有实际生效的 pinOnly 为 true 时，才断言严格单节点锁定形态：
+  // pinOnly: false 是合法配置（全部住宅节点可选，primary 仅作默认首选项），不该被误拦。
+  const defaultPinOnly = !!(DEFAULTS.residential && DEFAULTS.residential.pinOnly);
+  const pinOnlyOn = resi.pinOnly !== undefined ? !!resi.pinOnly : defaultPinOnly;
+  // primary 留空且配置了 residential.nodes 时，运行期会自动锁定第一台节点
+  const pinned = resi.primary ? nodes.filter((n) => n.name === resi.primary)[0] : nodes[0];
   if (resi.primary && !pinned) {
     console.log(
       `· residential.primary「${resi.primary}」不在 residential.nodes 里 —— ` +

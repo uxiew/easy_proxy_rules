@@ -5,7 +5,7 @@
 记录**仍然存在**的坑、刻意的取舍、以及还没实测过的部分。修好的问题不在这里——那些进
 [踩过的坑](troubleshooting.md)；这里只列「现在还会咬人」的。
 
-最后核对：2026-11-27。
+最后核对：2026-12-16。
 
 ---
 
@@ -20,19 +20,10 @@
 **排查顺序**：`profile.yaml` 里的订阅 URL 还能解析吗 → 客户端日志里拉取返回的 HTTP 状态 →
 是不是选中了空的模板 profile（`profiles/default.yaml`）。
 
-## 2. 数组追加对「顺序敏感」的配置无效
+## 2. 普通数组默认追加，仅 `regionPriority.targets` 直接按顺序替换
 
-`regionPriority.targets.AUTO` 这类数组**追加不改变顺序**：写 `AUTO: ['US']` 时 `US` 本来就在
-默认列表里，合并结果等于没改（日志会显示 `无变化`）。要调整优先级只有一条路：
-
-```yaml
-x-smart:
-  regionPriority:
-    targets:
-      AUTO: { mode: 'replace', items: ['US', 'JP', 'SG'] }   # 顺序完全按你写的
-```
-
-判断依据：**追加适合「加一条」，顺序类配置要用整份替换。**
+`appProxy.ports`、`appProxy.processes`、`aiStaticToAI` 等列表默认采用**追加 + 同身份原位覆盖**（方便只写增量而不丢内置项）。
+而 `regionPriority.targets.AUTO` / `AI` 属于「顺序即优先级」，现已支持**直接写数组按新顺序替换**（如 `AI: ['US', 'JP']`），无需再套 `{ mode: 'replace', items: [...] }`（旧包装写法与 `[{ remove: 'TW' }]` 仍继续兼容）。其余普通数组若想清空默认项只留自己的，仍使用 `{ mode: 'replace', items: [...] }`。
 
 ## 3. `remove` 只认精确身份
 
@@ -69,7 +60,7 @@ x-smart:
 
 | 位置 | 原来写的 | 实际 |
 | --- | --- | --- |
-| `configuration.md` / `traffic-entry.md` | 默认 9 条进程规则 | 当时 **10 条**（漏了 `devin-cli`）；现为 **14 条**（新增 Wise / Twitter / Cash App / Quetta → US） |
+| `configuration.md` / `custom-config.md` | 默认 9 / 14 条进程规则 | 现为 **17 条**（`住宅出口` 8 条 + `AI` 3 条 + `US` 6 条，以 `DEFAULT_CONFIG` 为准） |
 | `traffic-entry.md` | `PROCESS-PATH,/opt/homebrew/bin/agy` | `PROCESS-PATH-REGEX,^/opt/homebrew/bin/agy` |
 | `getting-started.md` | 「所有 YAML 覆写都必须排在 `smart.js` 之后」 | 规则类在后，**配置类（`x-smart`）必须在前** |
 

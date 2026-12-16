@@ -8,6 +8,7 @@
 | 我想… | 打开 |
 | --- | --- |
 | 第一次接入、验证链路通不通 | [快速开始](getting-started.md) |
+| 用图形界面可视化生成配置并检查依赖联动 | [`tools/smart-configurator.html`](../tools/smart-configurator.html) |
 | 改 `smart.js` 的配置项、搞清楚住宅三态开关 | [配置项详解](configuration.md) |
 | 不想改脚本：用 `x-smart` / `USER_CONFIG` 覆盖全部配置 | [自定义配置](custom-config.md) |
 | 想配多台住宅 IP、让指定 IP 挂了只阻断不换 IP | [配置项详解](configuration.md) 的「多台住宅 IP」 |
@@ -31,7 +32,7 @@
 | [architecture.md](architecture.md) | 端口分工、策略组、`select`/`url-test`/`fallback`、国家优先、规则文件结构 |
 | [traffic-entry.md](traffic-entry.md) | 应用级分流、TUN vs 系统代理、路线 A/B/C、窄 TUN、App 自建 DNS |
 | [configuration.md](configuration.md) | 配置项详解：住宅三态开关、节点识别与锁定、多台住宅 IP、跳板策略、DNS 与 WebRTC 边界 |
-| [custom-config.md](custom-config.md) | `x-smart` 与 `USER_CONFIG` 两个入口、完整键表、优先级与合并规则、类型与枚举校验 |
+| [custom-config.md](custom-config.md) | `x-smart` 与 `USER_CONFIG` 两个入口、可视化配置器、完整键表、跨项依赖自动联动、类型与枚举校验 |
 | [clients.md](clients.md) | Claude Code、`claude-guard` / `claude-check`、桌面与移动端（Android / iOS）防漏防封清单、pf 硬阻断、Proxifier |
 | [fail-closed.md](fail-closed.md) | 代理崩溃时的断网兜底：三层防线、看护脚本与 launchd、PF 按网卡拦（`scripts/pf-killswitch.ts`）、换客户端取舍 |
 | [clash-party-vs-flclash.md](clash-party-vs-flclash.md) | 桌面端替换实测：同订阅 + 产物跑 `mihomo -t`、逐项差异、7865 与路径正则两条硬缺口、三分钟 GUI 验证法 |

@@ -1,7 +1,8 @@
 # https://clashparty.org/docs/guide/override/yaml
 #
 # x-smart 模板：覆盖 smart.js 第 0 部分的所有配置，不用改脚本本身。
-# 完整键表与说明：docs/custom-config.md
+# 图形化配置工具：直接用浏览器打开 tools/smart-configurator.html 即可可视化导出。
+# 完整键表与依赖联动说明：docs/custom-config.md
 #
 # 用法：
 #   1. Clash Party → 覆写 → 新建 → 类型「本地」→ 粘贴本文件
@@ -10,7 +11,7 @@
 #
 # ⚠️ 键名是 x-smart，不是 +x-smart。Clash Party 的 deepMerge 只对数组（+proxies /
 #    +rules）认 + 前缀；写成 +x-smart 会得到一个叫「+x-smart」的键，脚本读不到。
-# ⚠️ 未知键、类型不对、枚举拼错都不会静默生效：日志里会有一条 [配置覆写] 说明原因。
+# ⚠️ 未知键、类型不对、枚举拼错或跨项依赖冲突都会在日志输出 [配置覆写] / [配置联动] / [配置校验]。
 
 x-smart:
   # ---------- 住宅出口 ----------
@@ -55,22 +56,21 @@ x-smart:
 
     # AI 相关：默认就是「只走住宅，否则阻断」，一般不用改
     # aiStrict: true           # AI 服务商 / Anthropic IP 段 / Claude+ChatGPT 进程 → 住宅
-    # allAI: false             # true = 整个 forAI 走住宅（会烧流量，含 YouTube）
+    # allAI: false             # true = 整个 forAI 走住宅（会自动联动开启 aiStrict；会烧流量，含 YouTube）
     # escapeToAI: false        # true = 允许在面板把住宅出口切成 AI 应急（破坏契约）
     # nodePattern: '🏠|IP-|家宽|住宅|静态|[Rr]esi|…'
-    # group: '住宅出口'
+    # group: '住宅出口'        # 改名后内置 7865 端口与住宅进程规则会自动同步迁移
 
   # ---------- 应用级分流 ----------
-  # processes 按「出口组 → 进程列表」写，proxy 只写一次；默认 14 条不会丢。
+  # processes 按「出口组 → 进程列表」写，proxy 只写一次；内置默认 17 条不会丢。
   # 银行/金融 App 不要写这里（拦不住 VPN 检测），请在 FlClash「应用」页移出 VPN 白名单。
   #   列表项：包名/进程名字符串，或 { value, type? }（type: path / path-regex / name-regex / uid）
   #   删默认项：{ value: 'com.whatsapp', remove: true }（放任意数组里即可）
   #   整份替换：{ mode: 'replace', items: { US: [...] } }
   # 旧的每项自带 proxy 的数组写法仍兼容。
-  #   processes: {}  = 什么都不改（默认 14 条保留，不会清空）
+  #   processes: {}  = 什么都不改（默认 17 条保留，不会清空）
   #   要清空才写 { mode: 'replace', items: [] }
-  #   ⚠️ 组名不做白名单：'US '（带空格）或 'XXX' 会生成悬空落点，内核拒载整份配置。
-  #      手机端构建自检会拦；桌面端 x-smart 没有自检，需自己核对组名逐字一致。
+  #   ⚠️ 落点首尾误带空格（如 'US '）会被脚本自动裁掉并告警；不存在的节点名若未在后置 +proxies 注入会导致内核拒载。
   # appProxy:
   #   processes:
   #     US:
@@ -89,6 +89,7 @@ x-smart:
   #   stack: 'Mixed'
 
   # ---------- 地区优先级 ----------
+  # targets 直接写数组即按新顺序生效（如 AI: ['US', 'JP']）；写 [{ remove: 'TW' }] 可单项剔除。
   # regionPriority:
   #   enabled: true
   #   targets:

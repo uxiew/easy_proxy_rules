@@ -3,9 +3,9 @@
  * ================================================================
  * 由 build-flclash.js 自动生成 —— 请勿手改，改 smart.js 后重新构建
  *
- * 构建时间    : 2026-12-10 15:21:29
- * 源文件      : smart.js  sha256:b34f77ec7101  3167 行 / 158312 字节
- * 源码提交    : 6e50dba
+ * 构建时间    : 2026-12-16 12:37:14
+ * 源文件      : smart.js  sha256:36e0aaa33584  3564 行 / 175502 字节
+ * 源码提交    : f1cab93
  * 构建命令    : node build-flclash.js
  * 住宅节点    : （未配置）AI 走 AI 组
  *
@@ -531,7 +531,7 @@ const DEFAULT_CONFIG = {
 // ------------------------------------------------------------
 // 你的覆盖项：只写要改的键
 //   对象：逐字段合并（写 upstream.inject 不会把 group 抹掉）
-//   数组：追加 + 按身份去重覆盖（写一条 processes 不会顶掉默认 14 条）
+//   数组：追加 + 按身份去重覆盖（写一条 processes 不会顶掉内置默认 17 条；regionPriority.targets 直接写数组即按新顺序替换）
 //   删默认项：{ value: 'xxx', remove: true }；只要自己的：{ mode: 'replace', items: [...] }
 // ------------------------------------------------------------
 //   const USER_CONFIG = {
@@ -701,6 +701,13 @@ const isResidentialOn = () =>
   residentialActive === null ? RESIDENTIAL.enabled !== false : residentialActive;
 // 原来指向「住宅出口」的东西，没有家宽时统一改投 AI 组（机场出口）
 const residentialPolicy = () => (isResidentialOn() ? RESIDENTIAL.group : 'AI');
+// 兼容改名：内置 ports / processes 默认写着 '住宅出口'，用户改了 residential.group 后两边都要认
+const isResidentialGroupRef = (name) =>
+  name === RESIDENTIAL.group || name === DEFAULT_SNAPSHOT.residential.group;
+const isUpstreamGroupRef = (name) =>
+  !!(RESIDENTIAL.upstream && name === RESIDENTIAL.upstream.group) ||
+  name === DEFAULT_SNAPSHOT.residential.upstream.group;
+const escapeRegExpLiteral = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // 「auto」的判据：residential.nodes 里真有可用节点，或运行时看得见名字命中的节点。
 // 只数 server/port 齐全的 —— 占位符模板（YOUR_HOST / 端口 0）不算数。
@@ -1390,7 +1397,6 @@ const getRules = ()=>{
   // 而是退回机场；配了住宅的人行为与之前完全一致。
   const aiTarget = residentialPolicy();
   const aiPolicy = RESIDENTIAL.allAI ? aiTarget : 'AI';
-  const aiStrictPolicy = RESIDENTIAL.aiStrict ? aiTarget : aiPolicy;
   // Apple 流量去向（TRAFFIC.appleDirect 见文件顶部，默认直连省流量）
   const applePolicy = TRAFFIC.appleDirect ? 'DIRECT' : 'AI';
 
@@ -1424,9 +1430,13 @@ const getRules = ()=>{
         uid: 'UID',
       };
       const kind = KINDS[type] || 'PROCESS-NAME';
-      // 没有家宽时，指向「住宅出口」的进程规则改投 AI 组：
+      // 没有家宽或住宅组改名时，指向住宅出口（或已停用前置组）的进程规则自动跟随有效策略组：
       // 否则规则引用了不存在的组，内核启动直接报 proxy not found，整份配置加载失败。
-      const target = proxy === RESIDENTIAL.group ? residentialPolicy() : proxy;
+      const target = isResidentialGroupRef(proxy)
+        ? residentialPolicy()
+        : !isResidentialOn() && isUpstreamGroupRef(proxy)
+          ? 'AI'
+          : proxy;
       return `${kind},${value},${target}`;
     }),
 
@@ -1712,14 +1722,14 @@ function applyArrayPatch(here, arr, patch, sink) {
   let replace = false;
   if (!Array.isArray(patch)) {
     if (isPlainObject(patch) && Array.isArray(patch.items)) {
-      if (patch.mode !== undefined && patch.mode !== 'replace') {
+      if (patch.mode !== undefined && patch.mode !== 'replace' && patch.mode !== 'append') {
         sink.bad.push(
-          `${here} 的包装写法只支持 { mode: 'replace', items: [...] }，` +
+          `${here} 的包装写法只支持 { mode: 'replace' | 'append', items: [...] }，` +
             `收到 mode: ${JSON.stringify(patch.mode)}`,
         );
         return;
       }
-      replace = true;
+      replace = patch.mode !== 'append';
       items = patch.items;
     } else {
       sink.bad.push(`${here} 需要数组，或 { mode: 'replace', items: [...] }，收到${describeValue(patch)}`);
@@ -1807,6 +1817,42 @@ function applyArrayPatch(here, arr, patch, sink) {
   sink.applied.push(`${here}[]${bits.length ? `（${bits.join('，')}）` : '（无变化）'}`);
 }
 
+// 本次运行期的配置联动与校验诊断记录（供日志输出、可视化校验与构建期自检共用）
+let CONFIG_DIAGNOSTICS = {
+  linkages: [],
+  warnings: [],
+  errors: [],
+  touchedKeys: [],
+};
+
+function recordLinkage(msg) {
+  CONFIG_DIAGNOSTICS.linkages.push(msg);
+  console.log(`[配置联动] ${msg}`);
+}
+
+function recordConfigWarn(msg) {
+  CONFIG_DIAGNOSTICS.warnings.push(msg);
+  console.log(`[配置校验] ${msg}`);
+}
+
+function recordConfigError(msg) {
+  CONFIG_DIAGNOSTICS.errors.push(msg);
+  console.log(`[配置校验] ${msg}`);
+}
+
+function markTouchedKey(key) {
+  const clean = String(key).replace(/\[\].*$/, '').replace(/=.*$/, '');
+  if (clean && CONFIG_DIAGNOSTICS.touchedKeys.indexOf(clean) < 0) {
+    CONFIG_DIAGNOSTICS.touchedKeys.push(clean);
+  }
+}
+
+function wasKeyTouched(prefix) {
+  return CONFIG_DIAGNOSTICS.touchedKeys.some(
+    (k) => k === prefix || k.indexOf(`${prefix}.`) === 0,
+  );
+}
+
 function applyConfigFields(path, target, patch, sink) {
   for (const k of Object.keys(patch)) {
     const v = patch[k];
@@ -1828,6 +1874,7 @@ function applyConfigFields(path, target, patch, sink) {
         patchV = normalizeProcesses(v);
       }
       applyArrayPatch(here, cur, patchV, sink);
+      markTouchedKey(here);
       continue;
     }
     if (isPlainObject(cur) && isPlainObject(v)) {
@@ -1835,12 +1882,27 @@ function applyConfigFields(path, target, patch, sink) {
       continue;
     }
     if (Array.isArray(cur)) {
-      applyArrayPatch(here, cur, v, sink);
+      // regionPriority.targets.<GROUP> 是典型的「顺序即语义」数组：
+      // 直接写 ['US', 'JP'] 本意就是按新顺序重排/收窄；旧的纯追加对已存在地区完全不生效。
+      // 若元素里不含 { remove } 指令，直接按有序整体替换处理；{ remove } 与 { mode: 'append' } 仍原样支持。
+      let patchV = v;
+      if (
+        path === 'regionPriority.targets' &&
+        Array.isArray(v) &&
+        !v.some((it) => isPlainObject(it) && it.remove != null)
+      ) {
+        patchV = { mode: 'replace', items: v };
+      }
+      applyArrayPatch(here, cur, patchV, sink);
+      markTouchedKey(here);
       continue;
     }
     // 语义不能「保留默认值」的键先判（见 CONFIG_GUARDS）
     const guard = CONFIG_GUARDS[here];
-    if (guard && guard(v, target, k, sink)) continue;
+    if (guard && guard(v, target, k, sink)) {
+      markTouchedKey(here);
+      continue;
+    }
     // 枚举先判：`upstream.inject` 的默认值是布尔 true，但合法的写法是 'fill' / 'strip' /
     // 'override' / false —— 按「默认值类型」校验会把 'strip' 当成类型错误挡掉。
     const allowed = CONFIG_ENUMS[here];
@@ -1854,6 +1916,7 @@ function applyConfigFields(path, target, patch, sink) {
       }
       target[k] = v;
       sink.applied.push(here);
+      markTouchedKey(here);
       continue;
     }
     if (!sameKind(cur, v)) {
@@ -1862,6 +1925,7 @@ function applyConfigFields(path, target, patch, sink) {
     }
     target[k] = v;
     sink.applied.push(here);
+    markTouchedKey(here);
   }
 }
 
@@ -1875,6 +1939,7 @@ function applyConfigLayer(label, src) {
       // 就地改内容 —— 绑定是 const，但数组长度和元素都是可变的，别处已拿到的引用不会失效。
       if (Array.isArray(tgt)) {
         applyArrayPatch(k, tgt, v, sink);
+        markTouchedKey(k);
         continue;
       }
       if (!isPlainObject(v)) {
@@ -1889,6 +1954,7 @@ function applyConfigLayer(label, src) {
       }
       CONFIG_SWITCHES[k](v);
       sink.applied.push(k);
+      markTouchedKey(k);
     } else if (CONFIG_SCALARS[k]) {
       const allowed = CONFIG_ENUMS[k];
       if (typeof v !== 'string' || (allowed && allowed.indexOf(v) < 0)) {
@@ -1900,6 +1966,7 @@ function applyConfigLayer(label, src) {
       }
       CONFIG_SCALARS[k](v);
       sink.applied.push(`${k}=${v}`);
+      markTouchedKey(k);
     } else {
       sink.unknown.push(
         `${k}（可用：${[
@@ -1914,6 +1981,259 @@ function applyConfigLayer(label, src) {
   if (sink.unknown.length) console.log(`[配置覆写] ${label}：忽略未知项 ${sink.unknown.join('；')}`);
   if (sink.bad.length) {
     console.log(`[配置覆写] ${label}：${sink.bad.join('；')} —— 已忽略上述项（其余照常）`);
+  }
+}
+
+// ===== 配置项跨字段依赖协调与冲突自愈 =====
+// 放在所有 USER_CONFIG / x-smart 合并完成之后统一收敛一次：
+//   1) 有明确主从依赖的项自动联动（如 allAI ⇒ aiStrict、upstream.enabled=false ⇒ inject=false、
+//      residential.group 改名 ⇒ 内置端口与进程落点同步迁移、dedicatedPort ⇒ appProxy.ports）；
+//   2) 相互冲突或留有隐患的组合提前告警或纠偏（如 pinOnly=false + 宽正则、targets.AI 含 HK、
+//      narrowTun 关了 includeAI 却开了 webrtcGuard、落点带首尾空格、aiStaticToAI 多写了策略后缀）。
+function reconcileConfigDependencies() {
+  const RESERVED_NAMES = new Set([
+    'DIRECT',
+    'REJECT',
+    'REJECT-DROP',
+    'PASS',
+    'COMPATIBLE',
+    'GLOBAL',
+    'MATCH',
+    '🚀 全部节点',
+  ]);
+  const defaultResiGroup = DEFAULT_SNAPSHOT.residential.group;
+  const defaultUpGroup = DEFAULT_SNAPSHOT.residential.upstream.group;
+
+  // 1. 住宅组名与前置跳板组名合法性 + 改名自动联动
+  if (typeof RESIDENTIAL.group === 'string') {
+    const trimmed = RESIDENTIAL.group.trim();
+    if (trimmed !== RESIDENTIAL.group) {
+      recordConfigError(`residential.group「${RESIDENTIAL.group}」含首尾空格 → 已修正为「${trimmed || defaultResiGroup}」`);
+      RESIDENTIAL.group = trimmed;
+    }
+    if (!RESIDENTIAL.group || RESERVED_NAMES.has(RESIDENTIAL.group.toUpperCase()) || SMART_GROUPS_BASE[RESIDENTIAL.group]) {
+      recordConfigError(
+        `residential.group「${RESIDENTIAL.group || '(空)'}」为空或与内置策略/静态策略组重名 → 已回退为「${defaultResiGroup}」`,
+      );
+      RESIDENTIAL.group = defaultResiGroup;
+    }
+  }
+  if (RESIDENTIAL.upstream && typeof RESIDENTIAL.upstream.group === 'string') {
+    const trimmedUp = RESIDENTIAL.upstream.group.trim();
+    if (trimmedUp !== RESIDENTIAL.upstream.group) {
+      recordConfigError(`residential.upstream.group「${RESIDENTIAL.upstream.group}」含首尾空格 → 已修正为「${trimmedUp || defaultUpGroup}」`);
+      RESIDENTIAL.upstream.group = trimmedUp;
+    }
+    if (
+      !RESIDENTIAL.upstream.group ||
+      RESERVED_NAMES.has(RESIDENTIAL.upstream.group.toUpperCase()) ||
+      SMART_GROUPS_BASE[RESIDENTIAL.upstream.group] ||
+      RESIDENTIAL.upstream.group === RESIDENTIAL.group
+    ) {
+      const fallbackUp = RESIDENTIAL.group === defaultUpGroup ? `${RESIDENTIAL.group}-前置` : defaultUpGroup;
+      recordConfigError(
+        `residential.upstream.group「${RESIDENTIAL.upstream.group || '(空)'}」非法或与其它组重名 → 已回退为「${fallbackUp}」`,
+      );
+      RESIDENTIAL.upstream.group = fallbackUp;
+    }
+  }
+
+  // 住宅出口组改名后，内置 ports(7865) 与 processes 里的默认 '住宅出口' 引用同步迁移
+  if (RESIDENTIAL.group !== defaultResiGroup) {
+    let migrated = 0;
+    for (const item of APP_PROXY.ports) {
+      if (item && item.proxy === defaultResiGroup) {
+        item.proxy = RESIDENTIAL.group;
+        migrated++;
+      }
+    }
+    for (const item of APP_PROXY.processes) {
+      if (item && item.proxy === defaultResiGroup) {
+        item.proxy = RESIDENTIAL.group;
+        migrated++;
+      }
+    }
+    if (migrated) {
+      recordLinkage(
+        `residential.group 已改为「${RESIDENTIAL.group}」 → 同步迁移 ${migrated} 条端口/进程规则的默认「${defaultResiGroup}」引用`,
+      );
+    }
+  }
+
+  // 2. 旧字段 residential.dedicatedPort 统一折入 appProxy.ports（单一事实来源）
+  const legacyPort = Number(RESIDENTIAL.dedicatedPort);
+  if (Number.isInteger(legacyPort) && legacyPort > 0 && legacyPort <= 65535) {
+    const existing = APP_PROXY.ports.find((p) => p && p.name === 'residential-in');
+    if (!existing) {
+      APP_PROXY.ports.unshift({
+        name: 'residential-in',
+        port: legacyPort,
+        proxy: RESIDENTIAL.group,
+      });
+      recordLinkage(`residential.dedicatedPort=${legacyPort} → 已折入 appProxy.ports（residential-in:${legacyPort}）`);
+    } else if (!wasKeyTouched('appProxy.ports') && Number(existing.port) !== legacyPort) {
+      existing.port = legacyPort;
+      recordLinkage(`residential.dedicatedPort=${legacyPort} → 已同步更新 residential-in 监听端口为 ${legacyPort}`);
+    }
+    RESIDENTIAL.dedicatedPort = 0;
+  } else if (RESIDENTIAL.dedicatedPort) {
+    recordConfigWarn(`residential.dedicatedPort=${JSON.stringify(RESIDENTIAL.dedicatedPort)} 不是合法端口号（1-65535），已忽略`);
+    RESIDENTIAL.dedicatedPort = 0;
+  }
+
+  // 3. allAI ⇒ aiStrict 强依赖：全量 AI 走住宅时，不能漏掉 IPv6 快速回退闸门与人机验证同源保护
+  if (RESIDENTIAL.allAI) {
+    if (!RESIDENTIAL.aiStrict) {
+      RESIDENTIAL.aiStrict = true;
+      recordLinkage(
+        'residential.allAI=true 依赖 aiStrict 的 Anthropic IPv6 快速回退闸门与人机验证同源规则 → 已自动开启 residential.aiStrict=true',
+      );
+    }
+    if (RESIDENTIAL.enabled !== false) {
+      recordConfigWarn(
+        'residential.allAI=true 会将整个 forAI（含 Google / YouTube 视频流）送入住宅出口，按流量计费的家宽极易耗尽额度',
+      );
+    }
+  }
+
+  // 4. pinOnly: false 与宽 nodePattern 风险提醒
+  if (
+    RESIDENTIAL.enabled !== false &&
+    !RESIDENTIAL.pinOnly &&
+    RESIDENTIAL.nodePattern === DEFAULT_SNAPSHOT.residential.nodePattern
+  ) {
+    recordConfigWarn(
+      "residential.pinOnly=false（多台住宅可选）但 nodePattern 仍为默认宽正则，订阅自带的共享家宽/ISP 节点也会进组；若只用自备节点建议收窄为 '🏠|IP-'",
+    );
+  }
+
+  // 5. upstream.enabled=false ⇔ upstream.inject 双向收敛
+  if (RESIDENTIAL.upstream && !RESIDENTIAL.upstream.enabled && RESIDENTIAL.upstream.inject !== false) {
+    const prevInject = RESIDENTIAL.upstream.inject;
+    RESIDENTIAL.upstream.inject = false;
+    if (wasKeyTouched('residential.upstream.inject')) {
+      recordLinkage(
+        `residential.upstream.enabled=false（不建前置跳板组）与 upstream.inject=${JSON.stringify(prevInject)} 冲突 → 已自动设为 upstream.inject=false`,
+      );
+    }
+  }
+
+  // 6. aiStaticToAI 规则格式纠偏与主站双 IP 预警
+  if (AI_STATIC_TO_AI.length > 0) {
+    const CORE_AUTH_DOMAINS = new Set([
+      'claude.ai',
+      'api.anthropic.com',
+      'anthropic.com',
+      'chatgpt.com',
+      'openai.com',
+      'challenges.cloudflare.com',
+      'auth0.openai.com',
+      'cursor.com',
+      'poe.com',
+    ]);
+    const cleanedStatic = [];
+    for (const rawRule of AI_STATIC_TO_AI) {
+      const parts = String(rawRule)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length < 2) {
+        recordConfigWarn(`aiStaticToAI 条目「${rawRule}」格式不完整（需如 DOMAIN,downloads.claude.ai），已跳过`);
+        continue;
+      }
+      if (parts.length >= 3 && parts[2].toUpperCase() === 'AI') {
+        recordConfigWarn(`aiStaticToAI 条目「${rawRule}」无需自带策略后缀 ,AI → 已自动规范为「${parts[0]},${parts[1]}」`);
+      }
+      const kind = parts[0].toUpperCase();
+      const domain = parts[1].toLowerCase();
+      if (CORE_AUTH_DOMAINS.has(domain)) {
+        recordConfigWarn(
+          `aiStaticToAI 包含核心登录/API 规则「${kind},${parts[1]}」：主站或鉴权流量切到机场会造成同一会话双出口 IP 风险`,
+        );
+      }
+      cleanedStatic.push(`${kind},${parts[1]}`);
+    }
+    AI_STATIC_TO_AI.length = 0;
+    AI_STATIC_TO_AI.push(...new Set(cleanedStatic));
+    if (RESIDENTIAL.enabled === false && AI_STATIC_TO_AI.length > 0) {
+      recordLinkage('residential.enabled=false 时 AI 流量已统一走 AI 组，aiStaticToAI 分流项等效冗余');
+    }
+  }
+
+  // 7. regionPriority 目标校验（未知地区码剔除 + AI 组误含 HK 风险预警）
+  if (REGION_PRIORITY && isPlainObject(REGION_PRIORITY.targets)) {
+    const validRegions = new Set(Object.keys(REGION_GROUPS.declared));
+    for (const [targetName, list] of Object.entries(REGION_PRIORITY.targets)) {
+      if (!Array.isArray(list)) continue;
+      const unknownRegions = list.filter((code) => !validRegions.has(code));
+      if (unknownRegions.length) {
+        recordConfigWarn(
+          `regionPriority.targets.${targetName} 含未声明的地区组「${unknownRegions.join(', ')}」（可用：${[...validRegions].join('/')}） → 已自动忽略`,
+        );
+      }
+      const filtered = [...new Set(list.filter((code) => validRegions.has(code)))];
+      list.length = 0;
+      list.push(...filtered);
+      if (targetName === 'AI' && filtered.indexOf('HK') >= 0) {
+        recordConfigWarn(
+          'regionPriority.targets.AI 包含受限地区 HK：OpenAI / Claude / Gemini 落入香港节点通常直接触发 403',
+        );
+      }
+    }
+    if (
+      !REGION_PRIORITY.enabled &&
+      (wasKeyTouched('regionPriority.targets') ||
+        wasKeyTouched('regionPriority.maxDelay') ||
+        wasKeyTouched('regionPriority.othersGroup'))
+    ) {
+      recordLinkage(
+        'regionPriority.enabled=false（按延迟全量选最快）时，targets / maxDelay / othersGroup 顺序配置不会生效',
+      );
+    }
+  }
+
+  // 8. appProxy.ports & appProxy.processes 落点空白清洗与停用组联动
+  for (const [label, list] of [
+    ['appProxy.ports', APP_PROXY.ports],
+    ['appProxy.processes', APP_PROXY.processes],
+  ]) {
+    for (const item of list) {
+      if (!item || typeof item.proxy !== 'string') continue;
+      const trimmed = item.proxy.trim();
+      if (trimmed !== item.proxy) {
+        recordConfigError(`${label} 落点「${item.proxy}」含首尾空格 → 已自动修正为「${trimmed}」`);
+        item.proxy = trimmed;
+      }
+      if (
+        isUpstreamGroupRef(item.proxy) &&
+        (RESIDENTIAL.enabled === false || !(RESIDENTIAL.upstream && RESIDENTIAL.upstream.enabled))
+      ) {
+        recordLinkage(`${label} 指向已停用的前置组「${item.proxy}」 → 已自动改投 AI 组`);
+        item.proxy = 'AI';
+      }
+    }
+  }
+
+  // 9. mode: 'flclash' / narrowTun / webrtcGuard 跨模块耦合协调
+  if (FLCLASH_MODE) {
+    const skipped = [];
+    if (wasKeyTouched('narrowTun')) skipped.push('narrowTun');
+    if (wasKeyTouched('appProxy.ports')) skipped.push('appProxy.ports');
+    if (skipped.length) {
+      recordLinkage(
+        `mode='flclash'（手机端）由客户端统一接管 VPN TUN 与本地端口，桌面专属项 ${skipped.join(' / ')} 已自动跳过`,
+      );
+    }
+  } else if (WEBRTC_GUARD.enabled) {
+    if (!NARROW_TUN.enabled) {
+      recordConfigWarn(
+        'webrtcGuard.enabled=true 但 narrowTun.enabled=false：请确认客户端已开启全局 TUN，否则纯系统代理无法拦截浏览器 UDP STUN 打洞',
+      );
+    } else if (!NARROW_TUN.includeAI) {
+      recordLinkage(
+        "webrtcGuard.enabled=true 依赖 Fake-IP 与 DNS 劫持把 STUN 域名送进窄 TUN → 已自动补充 198.18.0.0/16 路由与 dns-hijack: ['any:53']",
+      );
+    }
   }
 }
 
@@ -1935,6 +2255,11 @@ function resetConfigTargets() {
 
   KEEP_SUB_GROUPS = DEFAULT_SNAPSHOT.keepSubGroups;
   MODE_GUARD = DEFAULT_SNAPSHOT.modeGuard;
+  primaryInvalid = false;
+  primaryInvalidWarned = false;
+  residentialActive = null;
+  INJECTED_RESI_NODES = [];
+  CONFIG_DIAGNOSTICS = { linkages: [], warnings: [], errors: [], touchedKeys: [] };
   setMode(DEFAULT_SNAPSHOT.mode);
 }
 
@@ -1953,6 +2278,7 @@ function applyUserConfig(config) {
     console.log(`[配置覆写] 覆写 YAML 的 ${KEY} 不是对象（是${describeValue(config[KEY])}） → 已忽略`);
   }
   for (const [label, src] of layers) applyConfigLayer(label, src);
+  reconcileConfigDependencies();
   delete config['x-smart'];
   delete config['+x-smart'];
 }
@@ -2489,21 +2815,28 @@ function main(config) {
     if (NARROW_TUN.enabled) {
       const tun = Object.assign({}, config.tun);
       const addr = NARROW_TUN.routeAddress.slice();
-      if (NARROW_TUN.includeAI) addr.push(...NARROW_TUN.aiRouteAddress);
+      const needDnsFakeIp = NARROW_TUN.includeAI || WEBRTC_GUARD.enabled;
+      if (NARROW_TUN.includeAI) {
+        addr.push(...NARROW_TUN.aiRouteAddress);
+      } else if (WEBRTC_GUARD.enabled) {
+        // webrtcGuard 移除了 +.stun.* 的 fake-ip 豁免，必须让系统 DNS 与 198.18.0.0/16 进 TUN 才能拦住 STUN
+        addr.push('223.5.5.5/32', '119.29.29.29/32', '198.18.0.0/16');
+      }
       tun.enable = true;
       tun.stack = NARROW_TUN.stack;
       tun['auto-route'] = true;
       tun['auto-detect-interface'] = true;
-      tun['route-address'] = addr;
-      // includeAI 关闭时不劫持 DNS：系统 DNS 不进 TUN，留 any:53 也收不到。
-      // includeAI 打开时系统 DNS 已进 TUN，必须劫持才能让它返回 fake-ip。
-      tun['dns-hijack'] = NARROW_TUN.includeAI ? ['any:53'] : [];
+      tun['route-address'] = [...new Set(addr)];
+      // includeAI 与 webrtcGuard 都关闭时不劫持 DNS；任一开启时系统 DNS 已进 TUN，必须劫持才能返回 fake-ip。
+      tun['dns-hijack'] = needDnsFakeIp ? ['any:53'] : [];
       config.tun = tun;
       console.log(
         `[NARROW_TUN] 接管 ${NARROW_TUN.routeAddress.length} 个 Google 网段` +
           (NARROW_TUN.includeAI
             ? ` + ${NARROW_TUN.aiRouteAddress.length} 段 DNS/fake-ip（AI 长连接）`
-            : '') +
+            : WEBRTC_GUARD.enabled
+              ? ' + 3 段 DNS/fake-ip（webrtcGuard 联动）'
+              : '') +
           '，默认路由保持不变',
       );
     }
@@ -2555,13 +2888,22 @@ function main(config) {
     return policy;
   }
 
-  // 统计规则中引用到的策略组名；引用到规则组的组即使暂时无节点也必须保留，避免配置校验失败。
+  // 统计规则与桌面专用端口中引用到的策略组名；被引用的组即使暂时无节点也必须保留（退回 AUTO 兜底），避免内核 proxy not found。
   const requiredGroupsFromRules = new Set();
   const rules = getRules();
   for (const rule of rules) {
     const policyGroup = extractPolicyGroupName(rule);
     if (policyGroup && smartGroups[policyGroup]) {
       requiredGroupsFromRules.add(policyGroup);
+    }
+  }
+  if (!FLCLASH_MODE) {
+    for (const item of APP_PROXY.ports) {
+      if (!item || !item.proxy) continue;
+      const portTarget = isResidentialGroupRef(item.proxy) ? residentialPolicy() : item.proxy;
+      if (portTarget && smartGroups[portTarget]) {
+        requiredGroupsFromRules.add(portTarget);
+      }
     }
   }
 
@@ -2785,12 +3127,16 @@ function main(config) {
     return result;
   }
 
-  // 5. 计算所有活跃组
+  // 5. 计算所有活跃组（区分「真有节点」与「仅被规则/端口引用而保留的空兜底组」）
   const activeGroups = new Set();
+  const nonEmptyGroups = new Set();
 
   Object.keys(smartGroups).forEach((name) => {
     const expanded = expandGroup(name);
-    if (expanded.length > 0 || requiredGroupsFromRules.has(name)) {
+    if (expanded.length > 0) {
+      nonEmptyGroups.add(name);
+      activeGroups.add(name);
+    } else if (requiredGroupsFromRules.has(name)) {
       activeGroups.add(name);
     }
   });
@@ -2807,30 +3153,33 @@ function main(config) {
     let combinedProxies = expandGroup(name);
 
     // 【2026-11-10】keepRefs 组（CATCH / ADS_FILTER / AUTO / AI）引用的是「组名」，
-    // 但被引用的组可能因为零节点被上面的 activeGroups 剔除
-    // （典型：订阅里没有韩国节点 → KR 被去掉，而 AUTO 的 proxies 里还写着 'KR'）。
-    // 不摘掉的话内核直接报 `proxy group AUTO: proxy KR not found`，整份配置加载失败。
-    // 这里统一按「真实存在 / 内置策略 / 组仍然存活」过滤一遍。
+    // 但被引用的地区组可能因为零节点被剔除，或仅因进程/端口引用而作为空兜底保留（回退指向 AUTO）。
+    // 若把零节点的空兜底地区组继续留进 AUTO/AI，会形成 AUTO → 空地区组 → AUTO 的环并触发断边直连风险。
     if (groupConfig.keepRefs) {
       const kept = combinedProxies.filter(
         (p) =>
-          p !== name && // 自引用（AUTO 兜底时曾经写成 ['AUTO','DIRECT']）
-          (allProxyNames.includes(p) || BUILTIN_PROXIES.includes(p) || activeGroups.has(p)),
+          p !== name &&
+          (allProxyNames.includes(p) ||
+            BUILTIN_PROXIES.includes(p) ||
+            (smartGroups[p] && smartGroups[p].keepRefs ? activeGroups.has(p) : nonEmptyGroups.has(p))),
       );
       if (kept.length !== combinedProxies.length) {
         const dropped = combinedProxies.filter((p) => !kept.includes(p));
-        console.log(`[节点清洗] 组 "${name}" 移除失效引用: ${dropped.join(', ')}`);
+        console.log(`[节点清洗] 组 "${name}" 移除失效或空地区引用: ${dropped.join(', ')}`);
       }
       combinedProxies = kept;
     }
 
-    // 极端防空组崩溃兜底
+    // 极端防空组崩溃兜底：被规则/端口显式引用但本次订阅暂无该国节点时，
+    // 降级为 select[AUTO, REJECT]（默认走 AUTO，绝不用 url-test 混入 DIRECT 导致测速切直连泄漏）。
+    let emptyFallbackSelect = false;
     if (combinedProxies.length === 0) {
       if (requiredGroupsFromRules.has(name) && smartGroups.AUTO && name !== 'AUTO') {
-        // 规则显式引用且该组为空时，优先回退到 AUTO，避免误直连；保留 DIRECT 兜底。
-        combinedProxies = ['AUTO', 'DIRECT'];
+        combinedProxies = ['AUTO', 'REJECT'];
+        emptyFallbackSelect = true;
       } else {
-        combinedProxies = ['DIRECT'];
+        combinedProxies = ['REJECT'];
+        emptyFallbackSelect = true;
       }
     }
 
@@ -2840,6 +3189,7 @@ function main(config) {
       // 取消地区组（带 filter 的组）被默认强制判定为 url-test。
       type: groupConfig.type || (groupConfig.filter ? 'url-test' : 'select'),
       ...groupConfig,
+      ...(emptyFallbackSelect ? { type: 'select' } : {}),
       proxies: combinedProxies,
       'include-all': false,
     };
@@ -2937,8 +3287,10 @@ function main(config) {
     const primaryName = resolvePrimaryName(config.proxies);
     // 配了（哪怕是配错成对象）就算「有锁定意图」：锁不上就走 pinMiss，绝不放行全部住宅节点
     const primaryTarget = primarySetting || (primaryMisconfigured() ? '(不支持的写法)' : '');
-    const pinOk = RESIDENTIAL.pinOnly && !!primaryName && allProxyNames.indexOf(primaryName) >= 0;
+    const hasResolvedPrimary = !!primaryName && allProxyNames.indexOf(primaryName) >= 0;
+    const pinOk = RESIDENTIAL.pinOnly && hasResolvedPrimary;
     const pinMissCollect = RESIDENTIAL.pinMiss === 'collect';
+    const pinFailedReject = RESIDENTIAL.pinOnly && !!primaryTarget && !pinOk && !pinMissCollect;
     if (RESIDENTIAL.pinOnly && primaryTarget && !pinOk) {
       console.log(
         `[住宅出口] 锁定目标「${primaryTarget}」不在本次节点列表（共 ${allProxyNames.length} 个）→ ` +
@@ -2955,7 +3307,7 @@ function main(config) {
     // 面板里照样能手动切；真出问题就把 prefer 清空 / 换国家。
     // prefer 只在 JS 侧用（内核 filter 不参与），所以可以直接写 JS 正则。
     let preferredNames = [];
-    if (!pinOk && RESIDENTIAL.prefer) {
+    if (!pinOk && !pinFailedReject && RESIDENTIAL.prefer) {
       try {
         const prefRe = new RegExp(RESIDENTIAL.prefer);
         const resiRe = new RegExp(RESIDENTIAL.nodePattern);
@@ -2974,35 +3326,47 @@ function main(config) {
         if (preferredNames.length) {
           console.log(
             `[住宅出口] 按 prefer「${RESIDENTIAL.prefer}」把 ${preferredNames.length} 个住宅节点排到组首` +
-              `（默认选中「${preferredNames[0]}」）`,
+              `（默认选中「${hasResolvedPrimary ? primaryName : preferredNames[0]}」）`,
           );
         }
       } catch {
         preferredNames = [];
       }
     }
+    // pinOnly: false 且 primary 命中时，primary 作为默认首选项排第一位（兑现顶部配置契约），
+    // 同时把已显式写入 proxies 的节点从 include-all-proxies 的收编池里排除，避免同组出现重复节点。
+    const headMembers = pinOk
+      ? [primaryName]
+      : pinFailedReject
+        ? []
+        : [
+            ...(hasResolvedPrimary ? [primaryName] : []),
+            ...preferredNames.filter((n) => n !== primaryName),
+          ];
     const resiGroup = {
       name: RESIDENTIAL.group,
       type: 'select',
       // 成员里永远没有 AI：住宅出口只允许「住宅 / 阻断」，escapeToAI 是唯一例外且默认关。
-      // 锁不上、或 primary 留空时，第一位是 prefer 命中的住宅节点，其次才是 REJECT：
+      // 锁不上、或 primary 留空时，第一位是 primary/prefer 命中的住宅节点，其次才是 REJECT：
       // 需要手动选一次时（store-selected 会记住），阻断永远排在可选节点之后。
       proxies: [
-        ...(pinOk ? [primaryName] : []),
-        ...preferredNames,
+        ...headMembers,
         'REJECT',
         ...(RESIDENTIAL.escapeToAI ? ['AI'] : []),
       ],
     };
-    if (!pinOk && !(RESIDENTIAL.pinOnly && primaryTarget && !pinMissCollect)) {
-      // 收编模式只在两种情况下出现：
+    if (!pinOk && !pinFailedReject) {
+      // 收编模式只在三种情况下出现：
       //   1) 没配 primary（桌面端留空，先让用户手动选）；
-      //   2) pinOnly: false（明确要「多台都能选」）；
+      //   2) pinOnly: false（明确要「多台都能选」，primary 仅作默认首项）；
       //   3) 锁不上但显式写了 pinMiss: 'collect'。
       // 内核级收编：覆写 YAML 排在 smart.js 之后也没关系，节点注入后照样进组。
+      const explicitExclude = headMembers.length
+        ? `^(?:${headMembers.map(escapeRegExpLiteral).join('|')})$`
+        : '';
       resiGroup['include-all-proxies'] = true;
       resiGroup.filter = RESIDENTIAL.nodePattern;
-      resiGroup['exclude-filter'] = INFO_NODE_PATTERN;
+      resiGroup['exclude-filter'] = [INFO_NODE_PATTERN, explicitExclude].filter(Boolean).join('|');
       resiGroup['include-all'] = false; // 防止内核二次筛选，保持成员完全由 filter 决定
     }
     finalGroups.splice(1, 0, resiGroup);
@@ -3017,13 +3381,28 @@ function main(config) {
   // 成员完全交给 include-all-proxies + filter 全量收编（亚洲节点一个不少），
   // 一个都匹配不到时才放 REJECT 兜底 —— 绝不放 DIRECT：前置组出现 DIRECT 就意味着
   // 住宅流量可能不经机场直连住宅 IP，等于把跳板这层整个拆掉。
-  // 【没有家宽时整组不建】上游跳板只服务于住宅链，住宅链关掉它就没有存在意义。
-  // main() 里已经把脚本能看见的住宅/前置链节点清掉了，所以这里不会残留
-  // dialer-proxy 悬空；排在后面的覆写若还注入住宅节点，属于用户配置矛盾，
-  // 由 main() 的日志提醒自行删除 —— 绝不为了兜住引用又把「前置-亚洲」建回来，
-  // 否则「无家宽 = 不需要住宅和前置组」这条约定就被破坏了。
+  // 【没有家宽或显式 strip 无引用时整组不建】上游跳板只服务于住宅链：
+  // 当 upstream.inject='strip'（海外本机直连住宅网关）且没有任何节点/规则引用前置组时，
+  // 跳过生成该 url-test 组，避免后台每 300s 空跑一轮亚洲节点测速。
+  const upstreamGroupName = RESIDENTIAL.upstream && RESIDENTIAL.upstream.group;
+  const upstreamReferenced =
+    !!upstreamGroupName &&
+    ((config.proxies || []).some((p) => p && p['dialer-proxy'] === upstreamGroupName) ||
+      APP_PROXY.ports.some((p) => p && p.proxy === upstreamGroupName) ||
+      APP_PROXY.processes.some((p) => p && p.proxy === upstreamGroupName));
+  const skipStripUpstream =
+    isResidentialOn() &&
+    !!RESIDENTIAL.upstream &&
+    RESIDENTIAL.upstream.enabled &&
+    RESIDENTIAL.upstream.inject === 'strip' &&
+    !upstreamReferenced;
+  if (skipStripUpstream) {
+    recordLinkage(
+      `residential.upstream.inject='strip'（直连住宅网关）且无节点引用「${upstreamGroupName}」 → 跳过构建该前置组，省去后台空转测速`,
+    );
+  }
   const buildUpstream =
-    !!RESIDENTIAL.upstream && RESIDENTIAL.upstream.enabled && isResidentialOn();
+    !!RESIDENTIAL.upstream && RESIDENTIAL.upstream.enabled && isResidentialOn() && !skipStripUpstream;
   if (buildUpstream) {
     const upFilter = RESIDENTIAL.upstream.filter || smartGroups.JP.filter;
     const upExclude = [RESIDENTIAL.nodePattern, INFO_NODE_PATTERN].filter(Boolean).join('|');
@@ -3286,37 +3665,44 @@ function main(config) {
   if (!FLCLASH_MODE) {
     const listeners = Array.isArray(config.listeners) ? config.listeners : [];
     const wanted = [...APP_PROXY.ports];
-
-    // 兼容旧开关：RESIDENTIAL.dedicatedPort 非 0、且 ports 里没有同名条目时补一条。
-    // （老配置里 dedicatedPort: 7865 仍然有效，不会因为这次重构把 7865 弄丢）
-    if (
-      isResidentialOn() &&
-      Number(RESIDENTIAL.dedicatedPort) &&
-      !wanted.some((p) => p.name === 'residential-in')
-    ) {
-      wanted.unshift({
-        name: 'residential-in',
-        port: Number(RESIDENTIAL.dedicatedPort),
-        proxy: RESIDENTIAL.group,
-      });
-    }
+    const visibleTargets = new Set([
+      'DIRECT',
+      'REJECT',
+      'REJECT-DROP',
+      'PASS',
+      'COMPATIBLE',
+      'GLOBAL',
+      ...finalGroups.map((g) => g && g.name).filter(Boolean),
+      ...(config.proxies || []).map((p) => p && p.name).filter(Boolean),
+    ]);
 
     for (const item of wanted) {
       const port = Number(item && item.port);
-      if (!port) {
-        // 写了名字却没写端口：静默跳过会让人以为「配了但没生效」，直接说清楚
-        console.log(`[专用端口] ${item && item.name ? item.name : '(未命名)'} 缺少 port，已跳过`);
+      if (!port || !Number.isInteger(port) || port < 1 || port > 65535) {
+        // 写了名字却没写合法端口：静默跳过会让人以为「配了但没生效」，直接说清楚
+        recordConfigWarn(
+          `appProxy.ports 条目「${item && item.name ? item.name : '(未命名)'}」端口不合法（${item && item.port}），已跳过`,
+        );
         continue;
       }
-      // 没有家宽时，这个入口改绑 AI 组：删掉端口会让已经填了 127.0.0.1:7865 的
+      // 没有家宽或组改名时，这个入口自动跟随有效组：删掉端口会让已经填了 127.0.0.1:7865 的
       // 应用变成 connection refused（比换个出口更难排查）；改绑 AI 至少保持可用。
-      const target = item.proxy === RESIDENTIAL.group ? residentialPolicy() : item.proxy;
+      const target = isResidentialGroupRef(item.proxy)
+        ? residentialPolicy()
+        : !isResidentialOn() && isUpstreamGroupRef(item.proxy)
+          ? 'AI'
+          : item.proxy;
+      if (target && !visibleTargets.has(target)) {
+        recordConfigWarn(
+          `专用端口 ${item.name}:${port} 的目标「${target}」不在当前可见策略组/节点中（若未在后置 +proxies 注入同名节点，该端口连接会失败）`,
+        );
+      }
       // 名字或端口重复都会让内核起不来：先到先得，后面重复的丢弃并说明白
       // （appProxy.ports 现在支持追加，用户很容易加一条跟 7865 撞端口的新条目）
       const dup = listeners.find((l) => l && (l.name === item.name || Number(l.port) === port));
       if (dup) {
-        console.log(
-          `[专用端口] ${item.name}:${port} 与已有的 ${dup.name}:${dup.port} 冲突（name / port 必须唯一），已跳过`,
+        recordConfigWarn(
+          `专用端口 ${item.name}:${port} 与已有的 ${dup.name}:${dup.port} 冲突（name / port 必须唯一），已跳过`,
         );
         continue;
       }
@@ -3395,5 +3781,16 @@ if (typeof module !== 'undefined' && module.exports) {
     enabled: !!(REGION_PRIORITY && REGION_PRIORITY.enabled),
     targets: JSON.parse(JSON.stringify((REGION_PRIORITY && REGION_PRIORITY.targets) || {})),
     othersGroup: (REGION_PRIORITY && REGION_PRIORITY.othersGroup) || '',
+  });
+  // 本次 main() 的配置依赖联动与校验结果，供构建期自检拦截高危写法（如首尾空格、非法组名）
+  module.exports.getConfigDiagnostics = () => ({
+    linkages: CONFIG_DIAGNOSTICS.linkages.slice(),
+    warnings: CONFIG_DIAGNOSTICS.warnings.slice(),
+    errors: CONFIG_DIAGNOSTICS.errors.slice(),
+    aiStaticToAI: AI_STATIC_TO_AI.slice(),
+    residentialGroup: RESIDENTIAL.group,
+    upstreamGroup: (RESIDENTIAL.upstream && RESIDENTIAL.upstream.group) || '',
+    pinOnly: !!RESIDENTIAL.pinOnly,
+    escapeToAI: !!RESIDENTIAL.escapeToAI,
   });
 }

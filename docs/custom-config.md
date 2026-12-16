@@ -18,7 +18,10 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 `DEFAULT_CONFIG` 是**唯一**的默认值来源。打包成 `flclash.js` 时，`USER_CONFIG` 会被写到
 **文件最顶部**（打开就能改），`DEFAULT_CONFIG` 的快照以注释形式跟在后面。
 
-## 两个入口
+## 可视化配置与两个代码入口
+
+不想手写 YAML / JSON 时，直接用浏览器打开仓库内置的零依赖离线单文件 [`tools/smart-configurator.html`](../tools/smart-configurator.html)：
+支持五大常用场景一键切换、服务商一行代理串实时解析、动态分流拓扑预览、跨配置项依赖自动联动与冲突告警，并可一键导出最小差异的 `x-smart` YAML、`flclash-credentials.json` 或顶层 `USER_CONFIG`。
 
 | 入口 | 用在哪 | 优先级 | 模板 |
 | --- | --- | --- | --- |
@@ -32,23 +35,23 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 
 | 想要 | 写法 | 结果 |
 | --- | --- | --- |
-| 加一条（推荐按组） | `processes: { US: ['ai.manus.agents'] }` | 默认 14 条不动，US 组末尾补 1 条 |
-| 加一条（旧写法） | `processes: [{ value: 'ai.manus.agents', proxy: 'US' }]` | 同上，兼容存量覆写 |
+| 加一条（推荐按组） | `processes: { US: ['com.example.app'] }` | 内置默认 17 条不动，US 组末尾补 1 条 |
+| 加一条（旧写法） | `processes: [{ value: 'com.example.app', proxy: 'US' }]` | 同上，兼容存量覆写 |
 | 改默认那条 | 只写要改的字段：`{ name: 'residential-in', proxy: 'US' }` | 按身份找到默认项，逐字段覆盖，没写的 `port` 等自动保留 |
 | 删默认那条 | `processes: [{ value: 'com.whatsapp', remove: true }]` | 从默认值里摘掉；字符串数组写 `{ remove: 'DOMAIN-SUFFIX,xxx' }` |
-| 只留自己的 | `processes: { mode: 'replace', items: [...] }` | 整份替换（等价于旧行为） |
+| 只留自己的 | `processes: { mode: 'replace', items: [...] }` | 整份替换（显式追加也可用 `mode: 'append'`） |
 
 ![数组怎么合并](../assets/diagrams/config-merge.svg)
 
 「身份」怎么定：对象看 `type` + `value`／`name`／`port`（`processes` 因此不会把包名规则和路径正则
-混为一条，`ports` 只认 `name`），字符串数组看字符串本身。`regionPriority.targets.AUTO` 这类
-嵌套数组同样按追加处理。
+混为一条，`ports` 只认 `name`），字符串数组看字符串本身。
+**顺序敏感特例**：`regionPriority.targets.AUTO` 与 `AI` 的语义就是国家优先级顺序，因此直接写普通数组（如 `AI: ['US', 'JP']`）即按**新顺序整体替换**；若只想从默认列表删某国仍可写 `[{ remove: 'TW' }]`。
 
 ### `processes` 合并的四个边界（实测确认）
 
 | 写法 | 结果 | 说明 |
 | --- | --- | --- |
-| `processes: {}` | **默认 14 条全部保留** | 空映射归一化为「追加 0 项」，幂等，不清空 |
+| `processes: {}` | **内置默认 17 条全部保留** | 空映射归一化为「追加 0 项」，幂等，不清空 |
 | `processes: []` | 同上 | 空数组同样是「追加 0 项」 |
 | `processes: { mode: 'replace', items: {} }` | **清空（0 条）** | 唯一的清空路径；`items` 也支持按组映射 |
 | `processes: ['com.foo']`（旧写法纯字符串） | **整条被忽略并告警** | 默认项是对象数组，所以数组补丁只接受对象；映射写法里字符串才合法 |
@@ -209,19 +212,19 @@ x-smart:
 | `aiStrict` | 布尔 | `true` | AI 服务商 + Anthropic IP 段 + Claude/ChatGPT 进程 → 住宅 |
 | `allAI` | 布尔 | `false` | 整个 `forAI` 走住宅，**会烧流量**，见 [坑](configuration.md) |
 | `escapeToAI` | 布尔 | `false` | 是否把 `AI` 放进住宅出口当手动逃生口 |
-| `group` | 字符串 | `'住宅出口'` | 组名（改它要同步改规则落点，一般别动） |
+| `group` | 字符串 | `'住宅出口'` | 组名（修改后内置 7865 端口与默认住宅进程落点会自动同步迁移；与内置/地区组重名时自动回退） |
 | `nodePattern` | 字符串 | `🏠\|IP-\|家宽\|住宅\|静态\|…` | 认哪些节点是住宅 |
-| `upstream.enabled` | 布尔 | `true` | 是否建 `前置-亚洲` |
+| `upstream.enabled` | 布尔 | `true` | 是否建 `前置-亚洲`（设 `false` 时自动联动关闭 `upstream.inject`） |
 | `upstream.group` | 字符串 | `'前置-亚洲'` | 跳板组名 |
-| `upstream.inject` | `true` / `'fill'` / `'strip'` / `'override'` / `false` | `true`（= `'fill'`） | `dialer-proxy` 怎么处理：默认 `fill` 走前置（人在国内必须走）；`'strip'` 仅人在海外直连可达时；`false` = 一个字都不碰 |
+| `upstream.inject` | `true` / `'fill'` / `'strip'` / `'override'` / `false` | `true`（= `'fill'`） | `dialer-proxy` 怎么处理：默认 `fill` 走前置；`'strip'` 直连网关时若无节点引用前置组会自动跳过建组省测速 |
 | `upstream.filter` | 字符串 | 亚洲关键词 | 跳板池收哪些节点 |
 
 ### `appProxy`（应用级分流）
 
 | 键 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `ports` | 数组 | `[{ residential-in, 7865, 住宅出口 }]` | 专用端口：进这个端口跳过规则；仅桌面端 |
-| `processes` | **按组映射**（对象） | 内置 **14 条**：`住宅出口` 7 条 + `AI` 3 条 + `US` 4 条（Wise / Twitter / Cash App / Quetta） | `{ '出口组名': ['包名或进程名', { value, type? }] }`，`type` 可为 `path` / `path-regex` / `name-regex` / `uid`；组名可为内置策略 `DIRECT` |
+| `ports` | 数组 | `[{ residential-in, 7865, 住宅出口 }]` | 专用端口：进这个端口跳过规则；仅桌面端（引用某地区组时即使该国暂缺节点也会自动保活回退 `AUTO`） |
+| `processes` | **按组映射**（对象） | 内置 **17 条**：`住宅出口` 8 条 + `AI` 3 条 + `US` 6 条（Cue / Wise / Twitter / Cash App / Quetta / Manus） | `{ '出口组名': ['包名或进程名', { value, type? }] }`，`type` 可为 `path` / `path-regex` / `name-regex` / `uid`；组名可为内置策略 `DIRECT` |
 
 `ports` 里的 `proxy` 可以写**策略组名**（`AI` / `US` / `住宅出口`）或**节点名**
 （`🏠IP-US-AT&T`）。写组名的价值：换出口只改这一行，App 侧不用重新打包。
@@ -331,9 +334,25 @@ regionPriority:
 | `keepSubGroups` | 布尔 | `true` | 保留订阅自带策略组，见 [坑 28](troubleshooting.md) |
 | `modeGuard` | 布尔 | `true` | 把内核钉在「规则」模式，见 [坑 31](troubleshooting.md) |
 
+## 跨项依赖自动联动（`[配置联动]` / `[配置校验]`）
+
+所有覆盖层合并完毕后，`reconcileConfigDependencies()` 会自动协调存在强依赖或互斥关系的配置项，消除静默失效与内核拒载隐患：
+
+| 触发条件 | 自动联动 / 纠偏行为 |
+| --- | --- |
+| `residential.allAI: true` 且 `aiStrict: false` | 自动开启 `residential.aiStrict = true`（保留 Anthropic IPv6 快速回退闸门与人机验证同源规则），并提示全量流量消耗风险 |
+| 修改 `residential.group`（如 `'家宽专线'`） | 自动将 `appProxy.ports`（7865）与 `appProxy.processes` 中的默认 `'住宅出口'` 引用同步迁移至新组名 |
+| `residential.pinOnly: false` 且配了 `primary` | `primary` 作为默认首选项排组首，同时自动将显式列出的节点并入 `exclude-filter`，消除内核 `include-all-proxies` 重复收编双打勾 |
+| `residential.upstream.enabled: false` | 自动联动设 `upstream.inject = false`，并将指向已停用前置组的 `appProxy` 落点改投 `AI` |
+| `residential.upstream.inject: 'strip'` | 当无任何节点或规则引用 `前置-亚洲` 时，自动跳过生成该 `url-test` 组，省去后台每 300 秒空跑测速 |
+| `regionPriority.targets.<GROUP>` 直接写数组 | 直接按新顺序整体替换（如 `AI: ['US', 'JP']` 立即按美→日排序），自动过滤未知地区码，并对 `AI` 组误含 `HK` 输出 403 预警 |
+| 桌面开启 `webrtcGuard.enabled: true` 但关了 `narrowTun.includeAI` | 自动向窄 TUN 补充 `198.18.0.0/16` 与系统 DNS 劫持，确保移出豁免的 STUN 域名能进入内核被拦截 |
+| `appProxy` 落点含首尾空格或引用暂缺节点的地区组 | 自动裁掉首尾空格（手机构建自检仍严格拦截报错）；被端口/规则引用的空地区组自动降级为 `select[AUTO, REJECT]`，杜绝 `AUTO ↔ 地区组` 判环与 `url-test` 误选 `DIRECT` |
+| `aiStaticToAI` 误带 `,AI` 后缀或主站域名 | 自动剥离多余的 `,AI` 后缀防止 4 段语法错误，并对误填主站/鉴权域名输出双出口 IP 告警 |
+
 ## 写错了会怎样
 
-不猜、不静默放过，日志里给一条 `[配置覆写]`：
+不猜、不静默放过，日志里给一条 `[配置覆写]` / `[配置校验]`：
 
 | 情况 | 结果 |
 | --- | --- |
@@ -346,6 +365,6 @@ regionPriority:
 不知道有没有生效，看一眼日志就够了：
 
 ```bash
-grep '\[配置覆写\]' <Clash Party 覆写日志>   # 或开发面板的脚本日志
+grep -E '\[配置(覆写|联动|校验)\]' <Clash Party 覆写日志>   # 或开发面板的脚本日志
 # [配置覆写] 覆写 YAML 的 x-smart：已应用 residential.primary / residential.upstream.inject
 ```
