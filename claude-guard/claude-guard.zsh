@@ -22,7 +22,7 @@ if [[ ! -r "$CLAUDE_GUARD_DIR/guard.conf" ]]; then
 fi
 
 # ---- 默认值（guard.conf 缺失/写错也不会让守卫失效）----
-typeset -g _CG_PORT=7865 _CG_RULE_PORT=7890 _CG_HOST=127.0.0.1 _CG_TZ=Asia/Tokyo
+typeset -g _CG_PORT=7865 _CG_RULE_PORT=7890 _CG_HOST=127.0.0.1 _CG_TZ=auto
 typeset -g _CG_IP_SERVICES="https://api.ipify.org https://ifconfig.me/ip https://icanhazip.com"
 typeset -g _CG_T_MAIN=6 _CG_T_BACKUP=3 _CG_T_CONNECT=3
 typeset -g _CG_NODE="" _CG_CHECK_API=1 _CG_CHECK_IPV6=1
@@ -30,6 +30,7 @@ typeset -g _CG_MIHOMO="$HOME/Library/Application Support/mihomo-party/work/confi
 typeset -g _CG_ALLOWED_IPS="$CLAUDE_GUARD_DIR/allowed-exit-ips"
 typeset -g _CG_CONFIG_CHECK="$CLAUDE_GUARD_DIR/config-check.mjs"
 typeset -g _CG_EXIT_LOG="$CLAUDE_GUARD_DIR/.exit-ip.log"
+typeset -g _CG_EXIT_TZ="$CLAUDE_GUARD_DIR/.exit-tz"
 
 # 读 guard.conf：纯 zsh 内置，零外部进程。值支持 `~/` 与行内 `# 注释`；
 # 相对路径一律相对本目录。非法数字直接忽略，回落默认值。
@@ -38,6 +39,7 @@ _claude_guard_reload() {
   typeset -g _CG_ALLOWED_IPS="$CLAUDE_GUARD_DIR/allowed-exit-ips"
   typeset -g _CG_CONFIG_CHECK="$CLAUDE_GUARD_DIR/config-check.mjs"
   typeset -g _CG_EXIT_LOG="$CLAUDE_GUARD_DIR/.exit-ip.log"
+  typeset -g _CG_EXIT_TZ="$CLAUDE_GUARD_DIR/.exit-tz"
   if [[ -r "$f" ]]; then
     blob="$(< "$f")"
     for l in ${(f)blob}; do
@@ -211,6 +213,40 @@ _claude_json_field() {
   fi
 }
 
+# 解析当前应注入的 TZ：CLAUDE_TZ 优先 → guard.conf 显式时区 → .exit-tz 出口缓存 → 本机系统时区 → UTC
+_claude_effective_tz() {
+  if [[ -n "${CLAUDE_TZ:-}" ]]; then
+    printf '%s' "$CLAUDE_TZ"
+    return 0
+  fi
+  if [[ -n "$_CG_TZ" && "$_CG_TZ" != "auto" ]]; then
+    printf '%s' "$_CG_TZ"
+    return 0
+  fi
+  local f="${CLAUDE_EXIT_TZ_FILE:-$_CG_EXIT_TZ}" cached=""
+  if [[ -r "$f" ]]; then
+    cached="$(< "$f")"
+    cached="${cached//[[:space:]]/}"
+    if [[ -n "$cached" && "$cached" == */* ]]; then
+      printf '%s' "$cached"
+      return 0
+    fi
+  fi
+  local sys_tz=""
+  sys_tz=$(readlink /etc/localtime 2>/dev/null | sed 's|.*zoneinfo/||')
+  printf '%s' "${sys_tz:-UTC}"
+}
+
+# 缓存出口 IP 对应的 IANA 时区（600 权限，供 TZ=auto 启动时零网络开销直接读取）
+_claude_cache_exit_tz() {
+  local tz="${1//[[:space:]]/}" f="${CLAUDE_EXIT_TZ_FILE:-$_CG_EXIT_TZ}"
+  [[ -z "$tz" || "$tz" != */* || -z "$f" || "$f" == "/dev/null" ]] && return 0
+  if [[ -z "${CLAUDE_EXIT_TZ_FILE:-}" ]] && [[ "${CLAUDE_SKIP_SENSITIVE_SYNC:-0}" == "1" || -n "${CLAUDE_TZ:-}" ]]; then
+    return 0
+  fi
+  ( umask 077; printf '%s\n' "$tz" >| "$f" 2>/dev/null ) || true
+}
+
 # 生效配置快速告警（启动路径用，纯内置零进程，只警告不拦截）
 _claude_config_warn() {
   local cfgdir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" f files=()
@@ -339,8 +375,8 @@ _claude_guard_check() {
 
 claude() {
   _claude_guard_check || return 1
-  # 环境指纹固定：时区/语言与住宅出口一致；ipv4first 防 Node 走 AAAA 绕过代理。
-  TZ="${CLAUDE_TZ:-$_CG_TZ}" \
+  # 环境指纹固定：时区自动匹配出口所在地（或按显式 TZ 注入）；ipv4first 防 Node 走 AAAA 绕过代理。
+  TZ="$(_claude_effective_tz)" \
   LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 \
   NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--dns-result-order=ipv4first" \
   HTTP_PROXY="$_CG_PROXY" HTTPS_PROXY="$_CG_PROXY" \
@@ -522,6 +558,8 @@ claude-check() {
       geo_tz="$(_claude_json_field "$geo_json" timezone)"
     fi
 
+    [[ "$_CG_TZ" == "auto" && -n "$geo_tz" ]] && _claude_cache_exit_tz "$geo_tz"
+
     if [[ -n "$geo_cc" || -n "$geo_isp" ]]; then
       info "归属: ${geo_cc:-?} ${geo_city:-}${geo_asn:+ (AS${geo_asn#AS})} · ISP: ${geo_isp:-未知}"
       if [[ -n "$cf_loc" && -n "$geo_cc" ]]; then
@@ -608,12 +646,16 @@ claude-check() {
   mode=$(command grep -m1 'enhanced-mode:' "$cfg" 2>/dev/null | awk '{print $2}')
   [[ -n "$mode" ]] && info "mihomo DNS: enhanced-mode=$mode"
 
-  local sys_tz expect_tz="${CLAUDE_TZ:-$_CG_TZ}"
+  local sys_tz expect_tz
+  expect_tz="$(_claude_effective_tz)"
+  if [[ -z "${CLAUDE_TZ:-}" && "$_CG_TZ" == "auto" && -n "$geo_tz" ]]; then
+    expect_tz="$geo_tz"
+  fi
   sys_tz=$(readlink /etc/localtime 2>/dev/null | sed 's|.*zoneinfo/||')
   info "系统 TZ=${sys_tz:-未知} · 守卫注入 TZ=$expect_tz${geo_tz:+ · 出口所在地 TZ=$geo_tz}"
   if [[ -n "$geo_tz" && "$expect_tz" != "$geo_tz" ]]; then
     warn "守卫注入时区 ($expect_tz) ≠ 出口所在地时区 ($geo_tz)"
-    deduct 5 "guard.conf 的 TZ ($expect_tz) 与出口 IP 时区 ($geo_tz) 矛盾" "将 guard.conf 的 TZ 改为 $geo_tz 后执行 claude-guard-reload"
+    deduct 5 "guard.conf 的 TZ ($expect_tz) 与出口 IP 时区 ($geo_tz) 矛盾" "将 guard.conf 的 TZ 设为 auto（或 $geo_tz）后执行 claude-guard-reload"
   elif [[ -n "$geo_tz" ]]; then
     ok "守卫注入时区与出口 IP 所在地 ($geo_tz) 一致"
   fi
@@ -689,9 +731,11 @@ claude-check() {
 
 # 便捷：查看当前生效的规则目录与关键配置（纯本地，不联网）
 claude-guard-info() {
+  local tz_disp="$_CG_TZ"
+  [[ "$_CG_TZ" == "auto" ]] && tz_disp="auto（当前生效: $(_claude_effective_tz)）"
   printf '规则目录  %s\n' "$CLAUDE_GUARD_DIR"
-  printf '住宅代理  %s（规则比对端口 %s）\n' "$_CG_PROXY" "$_CG_RULE_PORT"
-  printf '时区      %s\n' "$_CG_TZ"
+  printf '专用代理  %s（规则比对端口 %s）\n' "$_CG_PROXY" "$_CG_RULE_PORT"
+  printf '时区      %s\n' "$tz_disp"
   printf 'IP 服务   %s\n' "$_CG_IP_SERVICES"
   printf '超时      主 %ss / 备用 %ss / connect %ss\n' "$_CG_T_MAIN" "$_CG_T_BACKUP" "$_CG_T_CONNECT"
   printf '白名单    %s\n' "${CLAUDE_ALLOWED_IPS_FILE:-$_CG_ALLOWED_IPS}"
@@ -726,17 +770,19 @@ claude-guard-allow() {
     fi
   done
 
-  local geo_json="" cc="" isp=""
+  local geo_json="" cc="" isp="" tz=""
   geo_json=$(curl -s -A "Mozilla/5.0" --connect-timeout "$_CG_T_CONNECT" --max-time "$_CG_T_MAIN" \
     -x "$_CG_PROXY" "${CLAUDE_GEO_URL:-https://api.ip.sb/geoip}" 2>/dev/null)
   cc="${(U)$(_claude_json_field "$geo_json" country_code)}"
   isp="$(_claude_json_field "$geo_json" isp)"
   [[ -z "$isp" ]] && isp="$(_claude_json_field "$geo_json" organization)"
+  tz="$(_claude_json_field "$geo_json" timezone)"
   if [[ -z "$cc" && -z "$isp" && -z "${CLAUDE_GEO_URL:-}" ]]; then
     geo_json=$(curl -s --connect-timeout "$_CG_T_CONNECT" --max-time "$_CG_T_BACKUP" \
       -x "$_CG_PROXY" "https://ipinfo.io/json" 2>/dev/null)
     cc="${(U)$(_claude_json_field "$geo_json" country)}"
     isp="$(_claude_json_field "$geo_json" org)"
+    tz="$(_claude_json_field "$geo_json" timezone)"
   fi
 
   if (( ! force )); then
@@ -758,7 +804,8 @@ claude-guard-allow() {
     printf '\033[31m[claude 守卫] 写入 %s 失败\033[0m\n' "$f" >&2
     return 1
   }
-  printf '\033[32m✓ 已将住宅出口 %s (%s · %s) 追加至 %s\033[0m\n' "$ip" "${cc:-?}" "${isp:-未核验}" "$f"
+  [[ "$_CG_TZ" == "auto" && -n "$tz" ]] && _claude_cache_exit_tz "$tz"
+  printf '\033[32m✓ 已将出口 %s (%s · %s${tz:+ · $tz}) 追加至 %s\033[0m\n' "$ip" "${cc:-?}" "${isp:-未核验}" "$f"
 
   local sync_script="$CLAUDE_GUARD_DIR/../scripts/sync-sensitive.mjs"
   local nodebin="${CLAUDE_GUARD_NODE:-${_CG_NODE:-$(command -v node 2>/dev/null)}}"

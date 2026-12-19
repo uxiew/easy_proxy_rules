@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
  * 智能检测并清除 macOS 系统代理残留，避免与多个代理客户端互相冲突。
  *
@@ -74,12 +74,35 @@ function getState(service: string, kind: Kind): ProxyState {
   }
 }
 
-/** 检查本机端口是否有 TCP 监听（IPv4 + IPv6）。 */
+/**
+ * 检查本机端口是否有 TCP 监听（IPv4 + IPv6）。
+ *
+ * 判定顺序（2026-12-19 修正）：
+ *   1. netstat —— 内核视角，能看到 root 进程持有的监听套接字。
+ *   2. nc -z   —— 实际连一次，兜底确认。
+ *
+ * 原实现只用 `lsof -nP -iTCP:<port> -sTCP:LISTEN`。mihomo 由特权助手
+ * （/Library/PrivilegedHelperTools/party.mihomo.helper）以 root 身份拉起，
+ * 普通用户态 lsof 看不到 root 进程持有的监听套接字，输出为空、退出码 1，
+ * 于是活跃的 127.0.0.1:7890 被误判为「死代理」并每 30 秒关闭一次，
+ * 与 Clash Party 自身的 sysProxy 互相抢状态。
+ */
 function portListening(port: string): boolean {
   if (!port) return false;
+
+  // 1) netstat：内核视角，不受进程属主权限限制
   try {
-    const out = run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"]);
-    return out.trim().length > 0;
+    const out = run("netstat", ["-an", "-p", "tcp"]);
+    const listening = new RegExp(`[.:]${port}\\s+\\S+\\s+LISTEN`, "m");
+    if (listening.test(out)) return true;
+  } catch {
+    // netstat 不可用时落到 nc
+  }
+
+  // 2) nc：直接连一次，端口开放则退出码 0
+  try {
+    run("nc", ["-z", "-w", "1", "127.0.0.1", port]);
+    return true;
   } catch {
     return false;
   }

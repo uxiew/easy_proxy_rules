@@ -1,29 +1,22 @@
 # ============================================================
 # 补充直连域名清单
 # ============================================================
-# 谁在用：smart.js 里的 `RULE-SET,directExtra, DIRECT`
-# 来源：原 smart.js 里的 directDomains 数组 + customRules 里的 `DOMAIN-SUFFIX, co.jp, EU`
-# 说明：前 7 条其实已被 GEOSITE,cn 覆盖，留着是给「GEOSITE 数据没更新」时兜底。
+# 谁在用：smart.js 里的 `RULE-SET,directExtra,DIRECT`
+# 说明：
+#   1. 这里只放公共通用的国内常用域名兜底（弥补 GEOSITE 数据未及时更新的空窗）。
+#   2. 不在公共默认清单中硬编码任何海外单一国家顶级域（如 co.jp / co.uk / de）：
+#      若你本人物理网络位于海外某国、希望当地站点直连，请在个人后置覆写 YAML 中按需追加，
+#      例如：`+rules: ['DOMAIN-SUFFIX,co.jp,DIRECT']`（Gemini/Google 同源护盾已前置保护，不会被截胡）。
 # ============================================================
 
-# --- 国内常用 ---
+# --- 国内常用兜底 ---
 DOMAIN-SUFFIX,baidu.com
 DOMAIN-SUFFIX,qq.com
 DOMAIN-SUFFIX,163.com
 DOMAIN-SUFFIX,taobao.com
 DOMAIN-SUFFIX,jd.com
-# IP 查询工具站：直连 200，机场出口 TLS 握手被切（SSL_ERROR_SYSCALL）
+# IP 查询工具站：直连可达，部分机房出口 TLS 握手易被切
 DOMAIN-SUFFIX,ip.net.coffee
-# 所有 .cn 结尾
+# 所有 .cn 结尾与苹果中国服务
 DOMAIN-SUFFIX,cn
-# 苹果中国服务
 DOMAIN-SUFFIX,apple.com.cn
-
-# --- 日本站点 ---
-# 原来这条是 `DOMAIN-SUFFIX, co.jp, EU`：日本站点绕道欧洲节点，延迟翻倍还白烧流量。
-# 你人在日本，直连就是最快的。如果确实需要用日本以外的 IP 访问某些日区服务，
-# 把下面这行注释掉，再在覆写 YAML 里自己写 `+rules: [DOMAIN-SUFFIX,co.jp,EU]`。
-# ⚠️ 这条会把 Google 的日本站一起卷进直连（google.co.jp / accounts.google.co.jp），
-#    而 Google 在国内网络下直连必挂（污染解析 + 阻断）。例外写在 smart.js 的规则链里：
-#    `DOMAIN-SUFFIX,google.co.jp, AI`，排在 `RULE-SET,directExtra` 之前，不要删。
-DOMAIN-SUFFIX,co.jp

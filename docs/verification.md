@@ -90,7 +90,7 @@ curl -s -m 10 -x socks5h://127.0.0.1:7865 https://claude.ai/cdn-cgi/trace | grep
 | 解析答案 | 典型来源 | 期望首条命中 | 期望出站 |
 | --- | --- | --- | --- |
 | **纯中国 IP** | 国内递归（223.5.5.5）解析国内站 | 域名类走 `GEOSITE,cn` → `DIRECT`；直连 IP 走 `GEOIP,CN` → `DIRECT` | 直连 |
-| **纯境外 IP** | 境外递归解析同一域名 | 业务规则（`forAI` / `forGlobal`）→ `AI` / `AUTO` | 机场节点 |
+| **纯境外 IP** | 境外递归解析同一域名 | 业务规则（`forAI` / `proxy`）→ `AI` / `AUTO` | 机场节点 |
 | **混合答案** | ECS 就近解析、CDN 同时返回国内外 IP | 以**第一条命中**为准，且每次稳定 | 不能一次直连一次走机场 |
 
 ```bash

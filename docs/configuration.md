@@ -16,22 +16,24 @@
 | ------------------------------ | --------------- | ---------------------------------------------------------------------------------------------------- |
 | `residential.enabled`          | `true`          | 住宅出口三态开关：`true` = 有家宽（默认）；`false` = **没有家宽**（两组不生成、住宅节点移除、规则改投 `AI`）；`'auto'` = 看运行时有没有住宅节点（`residential.nodes` 或有名字命中 `nodePattern` 的节点），看不到即按无家宽处理；占位符版 `flclash.js` 用的就是它。见下文「没有家宽怎么办」 |
 | `residential.nodes`            | `[]`            | 住宅节点凭据，桌面 / 手机同一个位置。每项 `{ name, type?, server, port, username, password, … }`，或直接写一行串（`socks5://u:p@h:port`、`h:port:user:pass#名字`，见 [custom-config](custom-config.md#节点可以只贴一行串)）；`dialer-proxy` 由脚本补；`primary` 留空时锁第一台 |
-| `residential.aiStrict`         | `true`          | AI 服务商走住宅（推荐；开启 `allAI` 时会自动联动保持开启）                                                                 |
-| `residential.allAI`            | `false`         | 整个 `forAI` 走住宅——**别开**，`ai.yaml` 里有 `DOMAIN-REGEX,google.*`，会连 `googlevideo.com`（YouTube 视频流）一起烧住宅流量 |
+| `residential.aiStrict`         | `true`          | Claude / OpenAI 双层精确规则集 + Anthropic IP 段走住宅（开启 `allAI` 时自动联动保持开启）                                     |
+| `residential.geminiToResidential` | `false`      | 将 Gemini + Google 账号鉴权 / API / 窄 TUN IPv4 段 + Gemini 客户端/CLI 原子锁定至住宅出口（无限流量家宽推荐；默认 `false` 走无 HK/OT 的 `AI` 组省流） |
+| `residential.allAI`            | `false`         | 整个泛 AI 规则集 `forAI` 一并走住宅（联动开启 `aiStrict` 与 `geminiToResidential`；按 GB 计费家宽勿开）                     |
 | `appProxy.ports`              | `[7865 → 住宅出口]` | 专用端口列表：端口整体绑到指定组/节点，跳过规则。见 [应用级分流](traffic-entry.md)                                                                    |
-| `appProxy.processes`          | **按组映射，17 条**：`住宅出口` 8 条（FluxDO / WhatsApp / Talkatone / ChatGPT / Claude 包名 + `Claude.app` / `claude` CLI / `ChatGPT.app` 路径正则）、`AI` 3 条（Antigravity / agy / devin-cli）、`US` 6 条（`Cue.app` / Wise / Twitter / Cash App / Quetta / Manus） | 进程/包名规则，插在 `rules` 最前。键是出口组名，值是包名/路径列表；旧数组写法仍兼容。**银行 App 不适用**，见 [应用级分流](traffic-entry.md#应用级分流指定应用走指定组) |
+| `appProxy.processes`          | **按组映射，23 条**：`住宅出口` 11 条（Claude / ChatGPT / ChatGPT Atlas / Codex 全路径与包名）、`AI` 6 条（Gemini.app / gemini CLI / bard 包名 / Antigravity / agy / devin-cli）、`US` 6 条 | 进程/包名规则，插在业务域名规则之前。键是出口组名，值是包名/路径列表；旧数组写法仍兼容。**银行 App 不适用**，见 [应用级分流](traffic-entry.md#应用级分流指定应用走指定组) |
 | `residential.escapeToAI`       | `false`         | 是否把 `AI` 放进「住宅出口」当手动逃生口。默认 `false` = 住宅挂了只能阻断，不会静默换机场 IP                                             |
 | `residential.dedicatedPort`    | `0`（已迁移）        | **旧字段**，仅兼容用：填非 0 值时在依赖协调阶段自动折入 `appProxy.ports`                                                |
-| `residential.upstream.enabled` | `true`          | 建「前置-亚洲」组：住宅节点的 `dialer-proxy` 指向它（设 `false` 时自动联动关闭 `upstream.inject`）                            |
-| `residential.upstream.inject`  | `true`          | `dialer-proxy` 怎么处理：`'fill'`（默认，只补空的）/ `'strip'`（删掉，**仅人在海外且直连网关可达时**；无节点引用前置组时自动省去建组）/ `'override'`（全改 `前置-亚洲`）/ `false`（一个字都不碰）。前置组匹配不到节点时自动降级 `strip` |
-| `residential.nodePattern`      | `🏠\|IP-\|家宽\|住宅\|静态\|[Rr]esi\|RESI\|[Ss]tatic\|STATIC\|[Ii][Ss][Pp]` | 住宅节点名匹配。既认自己命名的 `🏠`/`IP-` 前缀，也认**订阅自带**的「家宽 / 住宅 / 静态 / ISP / RESI」变体。`pinOnly: false` 且未收窄正则时脚本会输出风险提醒 |
-| `residential.primary`          | `''`            | **主力**住宅节点 = 组内锁定的那一台（`pinOnly: false` 时作为默认首项排在首位并自动从收编池去重）。**只写节点名**：完整匹配优先，其次唯一子串命中 |
-| `residential.pinOnly`          | `true`          | **严格锁定**：`primary` 有值时组里只放这一台，其余住宅 IP 只注入、不进组 —— 指定 IP 挂了就是 `REJECT`，**不会**自动换到另一台住宅 IP。`false` = 全部住宅节点可选 |
+| `residential.upstream.enabled` | `true`          | 建上游前置跳板组：独立出口节点的 `dialer-proxy` 指向它（设 `false` 时自动联动关闭 `upstream.inject`）                            |
+| `residential.upstream.region`  | `'auto'`        | 跳板洲际自适应：`'auto'` 按出口节点名自动匹配 `前置-亚洲` / `前置-美洲` / `前置-欧洲`（单洲机场无对应洲节点时自动放宽至 `前置-全球`）；也可固定 `'asia'` / `'americas'` / `'europe'` / `'global'` |
+| `residential.upstream.inject`  | `true`          | `dialer-proxy` 怎么处理：`'fill'`（默认，只补空的）/ `'strip'`（删掉，**仅人在海外且直连网关可达时**；无节点引用前置组时自动省去建组）/ `'override'`（全改指当前前置组）/ `false`（一个字都不碰） |
+| `residential.nodePattern`      | `🏠\|IP-\|家宽\|住宅\|静态\|[Rr]esi\|RESI\|[Ss]tatic\|STATIC\|[Ii][Ss][Pp]` | 订阅住宅节点名识别正则。注：通过 `nodes` 注入或 `primary` 锁定的自建 VPS 即使不命中此正则也会自动收编并防环隔离 |
+| `residential.primary`          | `''`            | **主力**独立节点（任意国家家宽或自建 VPS 均可）。`pinOnly: false` 时作为默认首项排在首位并自动去重。**只写节点名**：完整匹配优先，其次唯一子串命中 |
+| `residential.pinOnly`          | `true`          | **严格锁定**：`primary` 有值时组里只放这一台，指定 IP 挂了就是 `REJECT`，绝不静默漂移出口；动态家宽池或多节点切换可设 `false` |
 | `residential.pinMiss`          | `'reject'`      | 锁**不上**时（`primary` 命中 0 台或多台）：`'reject'` = 成员只剩 `REJECT`，AI 直接打不开；`'collect'` = 退回收编（默认选中订阅排序的第一台） |
-| `residential.prefer`           | `''`            | 没配 `primary` 时，把指定国家的住宅节点排到组首（`'JP'` / `'日本\|东京'`）。只重排不淘汰 |
+| `residential.prefer`           | `''`            | `pinOnly: false` 时，按地区正则把偏好节点排到组首（如 `'US'` / `'SG\|JP'`）。只重排不淘汰 |
 | `keepSubGroups`（顶层）        | `true`          | 保留订阅自带的策略组（名字不冲突时）。节点的 `dialer-proxy` 可能指向订阅自家组，丢掉它 = 内核 `Parse config error`，见 [坑 28](troubleshooting.md) |
 | `modeGuard`（顶层）             | `true`          | 把内核钉在「规则」模式：面板上被切成「全局 / 直连」时自动改回 `rule` 并记日志。那两种模式会绕过整份规则，`住宅出口` 一次都不会命中，见 [坑 31](troubleshooting.md) |
-| `residential.upstream.filter`  | 显式亚洲关键词         | 跳板池节点名匹配：日/港/台/韩/新/越/马/泰/菲（多字词，见 [坑 8](troubleshooting.md)）。**已与 `smartGroups.JP` 解耦**，改地区组不会连带改跳板池                         |
+| `residential.upstream.filter`  | 按 `region` 自动生成 | 自定义跳板池节点名匹配正则（未手动修改时由 `upstream.region` 自动按洲际生成）                         |
 | `traffic.domesticDirect`       | `true`          | 追加 `GEOSITE,cn → DIRECT`（`GEOIP,CN` 对 fake-ip 域名无效）                                                  |
 | `traffic.appleDirect`          | `true`          | Apple 全家桶直连（iCloud 同步/App Store 原来走机场，最费流量）                                                          |
 | `webrtcGuard.enabled`         | `false`         | 拦截常见 STUN 探测：`DST-PORT 3478/5349/19302-19309` + `DOMAIN-KEYWORD,stun` → `REJECT`（开启时自动把 `+.stun.*` 移出 `fake-ip-filter` 以便进窄 TUN）。**会同时打断 Google Meet、微信语音、游戏语音** |
@@ -204,19 +206,15 @@ curl -s --noproxy '*' --unix-socket "$SOCK" http://localhost/proxies \
 > 实测关键点：`REJECT` 放进 `url-test` **不会被抢占**——有活节点时选活节点，  
 > 只有全部失效才落到 REJECT。所以「自动择优」和「fail-closed」可以同时拿到。
 
-## 上游要不要按大洲拆？（`前置-亚洲` 的边界）
+## 上游前置跳板如何自适应大洲？（`upstream.region: 'auto'`）
 
-**不拆。按「住宅所在国」建一个组就够；第二台住宅在别的洲，再加第二个。**
+**永远只按「当前出口节点所在洲」动态生成 1 个前置组，绝不同时铺开七大洲空组。**
 
-链路是 `本机 ─L1→ 前置 ─L2→ 住宅 ─L3→ 目标`。住宅的洲已经由节点决定，前置只能影响 `L1+L2`，
-所以「按洲拆」的真实收益只有一句：让 `L2` 变成近场短跳。代价却是：
+链路是 `本机 ─L1→ 前置跳板 ─L2→ 住宅/独享出口 ─L3→ 目标`。若把跳板死锁在亚洲，用美国或欧洲家宽就会出现「本机 → 日本 → 美国」横跨太平洋折返跑；反过来若一次性同时建七个大洲前置组，没节点的空组又会浪费后台测速甚至触发 `COMPATIBLE` 直连隐患（[坑 6](troubleshooting.md)）。
 
-- 订阅里常常凑不齐七个洲 → 空 `url-test` 组被内核塞 `COMPATIBLE`（直连泄漏，[坑 6](troubleshooting.md)）；
-- 多出来的组永远没人引用，却照样健康检查、刷日志；
-- 洲太粗：亚洲内部日本与新加坡能差 60ms+，不如现有的地区组。
-
-所以住宅在日本就用亚洲前置，住宅在北美就用北美前置。**跨洲前置 = 两次长途**，
-这种情况下宁可整行删掉 `dialer-proxy`，变成「本机 → 住宅」一跳。
+因此 `smart.js` 默认采用 `upstream.region: 'auto'`：
+- **按出口地区自动就近配对**：节点名含 `US/CA/美国` 自动生成 `前置-美洲`；含 `UK/DE/FR/EU/欧洲` 自动生成 `前置-欧洲`；含 `JP/SG/KR/TW` 自动生成 `前置-亚洲`；
+- **单洲机场安全兜底**：如果你的家宽在美国，但手头机场订阅只有亚洲节点，脚本检测到美洲跳板数为 0 且存在其它机场节点时，会自动放宽为 `前置-全球`（用现有全部机场节点中转），避免在境内退回裸连网关被阻断。
 
 判断该不该换前置，要测**住宅节点自己**的延迟（完整链 `L1+L2`），不是面板上前置组那个 ms：
 
@@ -344,34 +342,32 @@ primary: '住宅-JP',      // 订阅节点名带速度标记时，抄一段稳�
 
 | 值 | 行为 | 什么时候用 |
 | --- | --- | --- |
-| `'fill'`（默认） | 只给没写 `dialer-proxy` 的补 `前置-亚洲` | 人在国内（直连海外网关会被墙）；跨洲也一样 |
-| `'strip'` | 删掉 `dialer-proxy`，本机直连住宅网关 | **仅**人在海外且到网关的线路干净（与住宅同国 / 同区时少一跳更快） |
-| `'override'` | 全部改成 `前置-亚洲` | 订阅写了手选组，但默认选中别的洲 |
-| `false` | 不碰 | 你要手动接管（连 `residential.nodes` 也不自动补） |
+| `'fill'`（默认） | 只给没写 `dialer-proxy` 的补当前前置组 | 人在国内（直连海外网关会被墙） |
+| `'strip'` | 删掉 `dialer-proxy`，本机直连住宅/VPS 网关 | **仅**人在海外且到网关的线路干净（少一跳更快） |
+| `'override'` | 全部改指当前前置组 | 订阅自带住宅写了不好用的手选组 |
+| `false` | 不碰 | 你要完全手动接管 `dialer-proxy` |
 
-`前置-亚洲` 一个节点都匹配不到时（订阅里全是欧洲节点是常态），脚本自动降到 `strip` ——
-不会把住宅挂到一个只有 `REJECT` 的空组上。
+若订阅里没有任何对应大洲的机场节点，`region: 'auto'` 会先自动放宽为 `前置-全球`（借用订阅内其它地区机场节点中转）；仅当整份配置连 1 台普通机场节点都没有（纯住宅直连订阅）时，才会自动降级为 `strip`。
 
 同一条订阅节点，四种模式下的结果：
 
 ```yaml
-# 订阅原样：{ name: '[JP] 家宽01', ..., dialer-proxy: '手动选择' }
-inject: 'fill'      # 已有 dialer-proxy → 不动（只有「没写」的才补 前置-亚洲）
-inject: 'strip'     # 删掉这一行 → 本机直连住宅网关
-inject: 'override'  # 改成 '前置-亚洲'（手选组名不认）
+# 订阅原样：{ name: '[US] 家宽01', ..., dialer-proxy: '手动选择' }
+inject: 'fill'      # 已有 dialer-proxy → 不动（只有「没写」的才补 前置-美洲）
+inject: 'strip'     # 删掉这一行 → 本机直连网关
+inject: 'override'  # 强制改成 '前置-美洲'（忽略原手选组）
 inject: false       # 一个字都不碰
 ```
 
 ### 写在覆写 YAML 里（`x-smart`）
 
-建议把本机差异项（`primary` / `inject` / `prefer` 等）写在**排在 `smart.js` 之前**的本地覆写 YAML 里，避免改动主脚本：
+建议把本机差异项（`enabled` / `nodes` / `primary` / `prefer` 等）写在**排在 `smart.js` 之前**的本地覆写 YAML 里，避免改动主脚本：
 
 ```yaml
 x-smart:            # ← 不带 +，且必须排在 smart.js 之前
   residential:
-    primary: '住宅-JP'
-    prefer: 'JP'
-    # upstream 不写 = fill（挂前置）。只有人在海外才写 inject: strip
+    primary: '住宅-US'       # 按你的实际节点地区填写；若无家宽则写 enabled: false
+    # upstream 默认 region: 'auto' + inject: 'fill'；只有人在海外才写 inject: 'strip'
 ```
 
 `x-smart` 支持第 0 部分的全部顶层键，逐字段合并后会自动从最终配置中剔除。完整键表、手机端 `USER_CONFIG` 写法与校验行为见 [自定义配置](custom-config.md) 与模板 [`x-smart.example.yaml`](../x-smart.example.yaml)。
@@ -515,21 +511,25 @@ primary: '🏠 住宅-JP',   // 完整名（含 emoji，一字不差）；也可
 > **住宅与前置不在同一洲时，可以整行删掉 `dialer-proxy` 直连**：
 > 跨洲前置是两次长途，删掉就是「本机 → 住宅」一跳。判据见上文「上游要不要按大洲拆」。
 
-**手机端（FlClash 私有版）**：`flclash-credentials.json` 写成数组，`primary` 指定主力：
+**手机端（FlClash 私有版）**：在 `flclash-credentials.json` 的 `config.residential` 下配置节点数组（支持对象或一行串），`primary` 指定主力：
 
 ```json
 {
-  "primary": "🏠 住宅-JP",
-  "nodes": [
-    { "name": "🏠 住宅-JP", "server": "203.0.113.10", "port": 7012, "username": "xxx", "password": "xxx" },
-    { "name": "🏠 住宅-US", "server": "203.0.113.11", "port": 7013, "username": "xxx", "password": "xxx" }
-  ]
+  "config": {
+    "mode": "flclash",
+    "residential": {
+      "primary": "🏠 住宅-JP",
+      "nodes": [
+        "203.0.113.10:7012:xxx:xxx#🏠 住宅-JP",
+        "203.0.113.11:7013:xxx:xxx#🏠 住宅-US"
+      ]
+    }
+  }
 }
 ```
 
 `node build-flclash.js` 会把两台都注入私有版，只把 `primary` 那台放进「住宅出口」。  
-换主力 = 改 `primary` → 重新构建 → 重新粘贴；手机上不用手改任何东西。
-旧的单节点写法 `{ "name": ..., "server": ..., ... }` 仍然有效，等价于 `nodes` 只有一项。
+换主力 = 改 `primary` → 重新构建 → 重新粘贴；手机上不用手改任何东西（旧的顶层 `nodes` 写法构建期仍会自动归一化兼容）。
 
 **想让面板里能随手切换多台**：把 `pinOnly` 改成 `false`，全部住宅节点都会进组（旧行为）。
 代价是「锁定的那台消失」时内核会回落到另一台住宅 IP —— 只有自己不介意换出口时才用。

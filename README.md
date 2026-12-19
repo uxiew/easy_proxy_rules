@@ -1,11 +1,10 @@
 # 代理分流规则配置
 
-给 **Clash Party / FlClash / mihomo** 使用的覆写脚本（[`smart.js`](smart.js)）：将流量自动分为**国内直连**、**AI 严格锁定单台住宅出口（失败即阻断）**、**其余按国家自动择优**三层；桌面端 Clash Party 与手机端 FlClash 共用同一套配置契约。
+给 **Clash Party / FlClash / mihomo** 使用的通用智能分流覆写脚本（[`smart.js`](smart.js)）：优先保障 **Claude、ChatGPT/Codex、Gemini** 三大 AI 代理的稳定同源访问，同时原生支持**纯机场订阅**、**任意国家静态家宽（US/JP/SG/EU 等）**、**动态家宽池**与**自建独享 VPS** 四种出口形态；桌面端与手机端共用同一套配置契约。
 
 ![分流全景](assets/diagrams/overview.svg)
 
-> 一句话：**7865 是克制的口子**（Claude Code 专用，跳过规则直奔住宅），**7890 是日常出口**（按规则分流）。
-> 详细原理、参数说明与排错指南见 [docs/](docs/README.md)。
+> 一句话：**不绑死任何特定国家或静态家宽**——有家宽/独享 VPS 时自动按地区匹配洲际跳板并严格锁定单出口（断链即 `REJECT`）；没有家宽时设 `residential.enabled: false`，AI 流量无缝走剔除香港的机场 `AI` 组。详细说明见 [docs/](docs/README.md)。
 
 ---
 
@@ -13,12 +12,12 @@
 
 | 核心能力 | 用户侧结果 |
 | --- | --- |
-| **AI 出口锁定单台家宽** | Claude / ChatGPT / Gemini 及 Anthropic IP 段统一走「住宅出口」，组内只留一台指定住宅节点，不自动切换、不混用机场 |
-| **断链即阻断，不回落机场** | 锁定的住宅节点不可用或名称未命中时直接 `REJECT`，宁可打不开也不悄悄切换至机场共享 IP 或其他国家节点 |
-| **换订阅只改节点名** | 不依赖特定机场或住宅商的命名规则，换订阅只需更新目标节点名；订阅自带策略组默认保留，不破坏 `dialer-proxy` 链路 |
-| **模式误切自动拉回** | 内核被误切到「全局 / 直连」时自动切回「规则」模式并记日志，防止分流规则整套失效 |
-| **桌面手机同一套** | 桌面端直接远程订阅 `smart.js`；手机端支持构建单文件产物并在构建期完成自检 |
-| **DNS 与防泄漏** | 内置 IP 型 DoH（不依赖明文 53 引导）、fake-ip、可选 STUN 拦截，以及仓库级敏感信息扫描 hook |
+| **Claude + GPT 同源护盾（兼容四类出口）** | `ai-strict.list` + MetaCubeX `anthropic.mrs`/`openai.mrs` 双层护盾与 11 条客户端/CLI 进程规则统一走独立出口（任意国家家宽或自建独享 VPS，洲际跳板自动匹配亚洲/美洲/欧洲）；无家宽设 `enabled: false` 即无缝改投机场 `AI` 组 |
+| **Gemini 全链路同源防串组** | `gemini.list`（含多国 Google 区域后缀）+ `google-deepmind.mrs` + `google.mrs` + Google IPv4 段抢在广告拦截与直连规则之前锁进无 `HK`/无 `OT` 的 `AI` 组（杜绝 403 与双出口跳变）；支持 `geminiToResidential: true` 一键切入独立出口 |
+| **`.mrs` 二进制极速规则引擎** | 剔除 33k 行巨型文本 `global.yaml`，14 个上游大规则集全部切换为紧凑 `.mrs` 二进制前缀树（加载快约 10 倍、内存省约 70%），并彻底消除移动端 `IP-ASN` 75 秒启动假死 |
+| **9 层反截胡规则优先级** | 局域网/SSH(22) → 拦 QUIC/STUN/Anthropic-v6 → 23 条进程分流 → Claude/GPT 同源护盾 → Gemini 同源护盾 → 广告拦截 → 国内/Apple 直连 → 专项组（NSFW/GitHub/TG） → 海外兜底 → `CATCH` |
+| **无硬编码分域 IP 型 DoH & 时区自适应** | 桌面端无私人网关/特定国别 TLD 硬编码；终端守卫 `claude-guard` 默认 `TZ=auto` 自动跟随出口 IP 实际所在地时区（东京/洛杉矶/新加坡/法兰克福零改配置） |
+| **桌面手机同源 + 离线配置器** | 桌面端远程订阅 `smart.js`，手机端一键构建单文件并经沙箱全量契约自检；可视化配置器默认禁止节点密码明文落盘 `localStorage` |
 
 ---
 
@@ -29,8 +28,9 @@
    https://raw.githubusercontent.com/uxiew/easy_proxy_rules/main/smart.js
    ```
 2. 将其设为**全局覆写**，出站模式保持「**规则**」。
-3. 若需接入住宅节点：再建一个本地 YAML 覆写（模板见 [`residential.example.yaml`](residential.example.yaml)），覆写顺序**必须为「住宅 YAML → smart.js → 其他 YAML」**。
-   > 脚本会整体替换 `proxy-groups` / `rules` / `rule-providers`（`proxies` 不受影响）。首次启用若「住宅出口」停在 `REJECT`，在面板手动选中目标住宅节点一次即可（手机端构建时已自动锁定）。
+3. 按你的节点条件新建一个排在 `smart.js` **上面**的本地 `x-smart` YAML 覆写（完整模板见 [`x-smart.example.yaml`](x-smart.example.yaml)）：
+   - **纯机场无家宽**：写 `x-smart: { residential: { enabled: false } }` 即可开箱使用；
+   - **有静态/动态家宽或自建独享 VPS（任意国家）**：填在 `x-smart.residential.nodes`（或独立 [`residential.example.yaml`](residential.example.yaml)），脚本自动锁定出口并匹配同洲前置跳板。
 
 ![覆写链顺序](assets/diagrams/override-chain.svg)
 
@@ -67,40 +67,56 @@ curl -x http://127.0.0.1:7865 -s -A Mozilla/5.0 https://api.ip.sb/geoip
 
 所有功能开关与住宅凭据**无需修改 `smart.js`**，桌面端与手机端共用完全一致的键名与配置结构（内置跨项依赖自动联动与冲突自检）：
 
-- **可视化生成（推荐）**：直接访问在线版 [**smart.js 可视化配置器**](https://uxiew.github.io/easy_proxy_rules/)（纯浏览器本地运行，不上传任何凭据），或用浏览器打开本地离线单文件 [`tools/smart-configurator.html`](tools/smart-configurator.html)，图形化勾选、粘贴服务商一行串、预览实时分流拓扑与联动校验后，一键复制或下载下方三种格式配置。
+- **可视化生成（推荐）**：直接访问在线版 [**smart.js 可视化配置器**](https://uxiew.github.io/easy_proxy_rules/)（纯浏览器本地运行，不上传任何凭据），或打开本地离线单文件 [`tools/smart-configurator.html`](tools/smart-configurator.html) —— 支持直连本地 Clash 实时点选节点锁定 `primary`、免装 Node 浏览器直接合成单文件 `.js` 覆写、客户端 `clash://` / `flclash://` 一键唤起、纯离线二维码跨设备同步，以及导出 `x-smart` YAML / `flclash-credentials.json` / `USER_CONFIG`。
 - **桌面端（Clash Party）**：写在排在 `smart.js` **之前**的本地覆写 YAML 的 `x-smart:` 下（注意键名不带 `+`），参考模板 [`x-smart.example.yaml`](x-smart.example.yaml)。
 - **手机端（FlClash）**：写在本地 `flclash-credentials.json` 的 `config` 字段下，构建时自动注入为顶层 `USER_CONFIG`。
 
-三种最常见场景：
+四种主流使用姿势（按需任选其一，不限国家/节点形态）：
 
-**1. 自有住宅节点（注入凭据并锁定）**
+**1. 纯机场订阅（没有买静态家宽或独享 VPS）**
 
 ```yaml
 x-smart:
   residential:
-    primary: '🏠IP-JP'    # 精确节点名或唯一稳定片段（需恰好命中 1 台）
+    enabled: false                 # 不生成住宅与前置两组，Claude / GPT / Gemini 统一走无香港的机场 AI 组
+  # regionPriority:                # 可选：若你的主力机场是美国节点更快，可把 US 排到首位
+  #   targets:
+  #     AI: ['US', 'SG', 'JP', 'KR', 'TW', 'UK', 'DE', 'FR', 'CA', 'EU']
+```
+
+**2. 自备单台静态家宽或独享干净 VPS（任意国家：US / JP / SG / UK / DE 等）**
+
+```yaml
+x-smart:
+  residential:
+    enabled: true
+    geminiToResidential: false     # 不限流家宽或独享 VPS 可改 true，让 Gemini 一并走独立出口
     nodes:
-      - { name: '🏠IP-JP', type: http, server: 203.0.113.7, port: 7012, username: u, password: p }
-    # upstream 默认 fill（经前置亚洲跳板）；人在国内直连海外网关会被墙，勿改 strip
+      - '203.0.113.10:7012:u:p#🏠IP-US'   # primary 留空自动锁首台；US 节点自动配「前置-美洲」跳板，JP/SG 自动配「前置-亚洲」
+      # 自建 SS/Trojan/VLESS 独享 VPS 也可直接写对象（名称无需带 🏠，脚本自动从日常组与跳板组隔离防环）：
+      # - { name: 'My-Clean-VPS-DE', type: ss, server: 198.51.100.20, port: 8388, cipher: aes-128-gcm, password: 'pass' }
 ```
 
-**2. 订阅自带住宅节点（免写 `nodes`，直接按名锁定）**
-
-节点名包含 `家宽 / 住宅 / 静态 / ISP / RESI / 🏠 / IP-` 时会被自动识别，只需指定 `primary`：
+**3. 订阅自带家宽 / 多节点动态家宽池**
 
 ```yaml
 x-smart:
   residential:
-    primary: '住宅-JP'
-    # upstream: { inject: 'strip' }  # 仅当人在海外且直连住宅网关可达时取消注释
+    enabled: true
+    pinOnly: false                 # 多台住宅节点均进组可切换（若只需死锁订阅里的某一台，保持 pinOnly: true 并填 primary）
+    prefer: 'US|SG|JP'             # 将偏好地区的住宅节点排到组首
 ```
 
-**3. 没有家宽静态 IP（AI 走机场 `AI` 组）**
+**4. 人在海外干净网络（直连家宽/VPS 网关省一跳）**
 
 ```yaml
 x-smart:
   residential:
-    enabled: false        # 不生成住宅两组，AI 相关规则自动改投 AI 策略组
+    enabled: true
+    nodes:
+      - '203.0.113.10:7012:u:p#🏠IP-US'
+    upstream:
+      inject: 'strip'              # 本机直连网关并自动省去前置跳板测速组（人在国内切勿设 strip）
 ```
 
 > 完整的 10 个顶层配置键、字段优先级与错误示例见 [自定义配置](docs/custom-config.md) 与 [配置项详解](docs/configuration.md)。
@@ -129,22 +145,21 @@ x-smart:
 
 ## 手机端构建与仓库维护
 
-仅使用远程 `smart.js` 覆写的桌面端用户**无需 clone 本仓库或安装 Node.js**。需要生成手机端 `FlClash` 单文件覆写，或本地维护规则仓库时使用以下命令：
+仅使用远程 `smart.js` 覆写的桌面端用户**无需 clone 本仓库或安装 Node.js**。所有脚本均已统一兼容 **Node.js 22+（零第三方依赖）与 Bun** 双运行时：
 
 ```bash
-node build-flclash.js                  # 生成手机端单文件产物并执行构建期自检
-git config core.hooksPath .githooks    # 首次 clone：启用提交前敏感信息扫描 hook
-node scripts/sync-sensitive.mjs        # 更换 IP/凭据后同步本地脱敏检测名单
-node scripts/scan-sensitive.mjs --all  # 手动全量扫描防泄漏
-node --experimental-strip-types scripts/check-artifact-sync.ts  # 产物与源码指纹是否同步
-bun scripts/check-groups.ts --profile <订阅.yaml>   # 加订阅前自查：组环 / 悬空引用 / 空组
-bun scripts/pf-killswitch.ts render               # 代理崩溃断网兜底（见 fail-closed.md）
-bun scripts/clear-system-proxy.ts --check         # 只读检查：区分死代理 / 在用代理
-bun scripts/clear-system-proxy.ts                 # 智能修复：只关死代理，保留在用的
-bun scripts/clear-system-proxy.ts --daemon        # 常驻守护：每 30s 自动检测+修复
-bun scripts/clear-system-proxy.ts --force         # 无条件全清（不判断端口监听）
-bun scripts/quit-clash-party.ts --check           # 只读检查 Clash Party 四层退出状态
-bun scripts/quit-clash-party.ts                   # 完全退出 Clash Party 并清理出口
+npm test                                                         # 全套构建契约自检 + 产物指纹同步 + claude-guard 自测
+npm run build                                                    # 生成手机端单文件产物并执行构建期全套契约自检
+git config core.hooksPath .githooks                              # 首次 clone：启用提交前敏感信息与产物同步 hook
+npm run sync:sensitive                                           # 更换 IP/一行串凭据后同步本地脱敏检测名单
+npm run scan                                                     # 手动全量扫描防泄漏（含本机 /Users/ 私人路径拦截）
+node --experimental-strip-types scripts/check-artifact-sync.ts   # 产物与源码指纹是否同步
+node --experimental-strip-types scripts/check-groups.ts --profile <订阅.yaml>   # 订阅组环 / 悬空引用 / 空组自查
+node --experimental-strip-types scripts/pf-killswitch.ts render  # 代理崩溃断网兜底预览（见 fail-closed.md）
+node --experimental-strip-types scripts/clear-system-proxy.ts --check           # 只读检查：区分死代理 / 在用代理
+node --experimental-strip-types scripts/clear-system-proxy.ts    # 智能修复：只关死代理，保留在用的
+node --experimental-strip-types scripts/quit-clash-party.ts --check             # 毫秒级检查 Clash Party 四层退出状态
+node --experimental-strip-types scripts/quit-clash-party.ts      # 完全退出 Clash Party 并清理出口
 ```
 
 改完代码的标准流程（**少一步就等于没生效**，见 [known-issues §9](docs/known-issues.md)）：
@@ -171,16 +186,17 @@ bun scripts/quit-clash-party.ts                   # 完全退出 Clash Party 并
 ## 文件结构
 
 ```text
-smart.js                  主覆写脚本：策略组、配置联动自检与分流规则生成
+smart.js                  主覆写脚本：策略组、配置联动自检与 9 层分流规则生成
 flclash.js                手机端单文件覆写（占位符版，构建生成）
-build-flclash.js          手机端构建脚本与自检
+build-flclash.js          手机端构建脚本 + 全量沙箱契约与配置器同源校验
+package.json              零依赖 Node 22+ 标准脚本入口（npm test / build / scan）
 tools/                    离线单文件可视化配置器（smart-configurator.html）
-ruleset/                  域名与 IP 规则集（ai-strict / ai.yaml / residential / …）
-docs/                     分项详细文档
+ruleset/                  本仓库即时生效的 8 份精简清单（配合上游 14 份 MetaCubeX .mrs 二进制集）
+docs/                     分项架构、配置、排错与防漏文档
 claude-guard/             Claude Code 终端启动守卫与环境体检
-scripts/ .githooks/       敏感信息扫描、产物同步检查与 Git hook
+scripts/ .githooks/       敏感扫描、产物校验、死代理清理、PF 断网兜底与 Git hook
 residential.example.yaml  住宅节点本地覆写模板
-x-smart.example.yaml      自定义配置模板
+x-smart.example.yaml      x-smart 自定义配置完整示例模板
 ```
 
 其他辅助文件：PAC 脚本（[`PAC.js`](PAC.js)）、iOS Shadowrocket 模块（[`rules.module`](rules.module)，通用补充规则，不含住宅链；iOS 用 Claude 见 [客户端接入与防封注意事项](docs/clients.md)）。

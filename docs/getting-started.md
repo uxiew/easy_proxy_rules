@@ -15,12 +15,13 @@
    默认直连。实测本机直连 `raw.githubusercontent.com` 不通、`github.com` 正常，若更新总失败，
    再在前面加镜像前缀（如 `https://hk.gh-proxy.org/`）—— 但别长期挂着，镜像会延迟同步。
 2. 设为**全局覆写**，模式切到「规则」（`global` 模式下所有规则失效）。
-3. 想用静态住宅出口，再建一个本地 YAML 覆写，内容参考 [`residential.example.yaml`](../residential.example.yaml)。
+3. 按你的实际节点情况，新建一个排在 `smart.js` **之前**的本地 `x-smart` YAML 覆写（完整模板见 [`x-smart.example.yaml`](../x-smart.example.yaml)）：
+   - **纯机场订阅（无家宽）**：填 `x-smart: { residential: { enabled: false } }`，Claude / ChatGPT / Gemini 自动走无香港的 `AI` 组；
+   - **自备任意国家家宽或自建独享 VPS（US / JP / SG / EU 等）**：填在 `x-smart.residential.nodes`（或独立 [`residential.example.yaml`](../residential.example.yaml)），脚本自动锁定出口并匹配同洲机场跳板。
 
 > ⚠️ 本脚本会**整体替换** `proxy-groups` / `rules` / `rule-providers` 三个字段。  
-> **规则类** YAML 必须排在 `smart.js` **之后**，否则规则会被整段丢掉（`proxies` 不受影响）；  
-> **配置类**（写 `x-smart:` 的那份）必须排在 `smart.js` **之前**，否则脚本读不到它。
-> 两种诉求写在不同文件里最省心。
+> **规则补充类** YAML（如个人当地顶级域名直连）必须排在 `smart.js` **之后**；  
+> **参数配置类**（写 `x-smart:` 或 `+proxies` 锁定主节点的 YAML）必须排在 `smart.js` **之前**，否则脚本读不到它。
 
 ![覆写链顺序](../assets/diagrams/override-chain.svg)
 

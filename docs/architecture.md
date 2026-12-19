@@ -49,15 +49,15 @@ mihomo 会同时开几个入口，**用途完全不同**，配错会绕过规则
 | 组                                  | 类型       | 成员                                   | 干嘛的                                                                                                     |
 | ---------------------------------- | -------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `🚀 全部节点`                          | select   | `DIRECT` + 全部节点                      | 手动挑单个节点，绕开所有自动逻辑                                                                                        |
-| `住宅出口`                             | select   | **只有一台** `🏠 住宅-JP` + `REJECT`（`pinOnly: true`；`escapeToAI` 时才多一个 `AI`） | **AI 风控面专用出口**。`primary` 有值时组是**封闭**的：其它住宅 IP 只注入、不进组，指定 IP 挂了就落 `REJECT`，不存在「自动换到另一台住宅 IP」的路径；`primary` 留空才用 `include-all-proxies` + `filter: <nodePattern>` 动态收编，`prefer` 命中的国家排在 `REJECT` 之前（桌面首选手选，`store-selected` 记住）；锁不上时按 `pinMiss` 走，默认只留 `REJECT` |
-| `前置-亚洲`                            | url-test | 亚洲机场节点（日/港/台/韩/新/越/马/泰/菲）            | 住宅节点的 `dialer-proxy`，只负责「本机 → 机场亚洲 → 住宅」这一跳；`tolerance: 200` 防抖。**按住宅所在国建一个就够，不按大洲铺开**（空组会变直连泄漏源）；订阅自带家宽节点缺 `dialer-proxy` 时由 `upstream.inject` 自动补上 |
+| `住宅出口`                             | select   | **单台锁定** `[primary, REJECT]`（`pinOnly: true`；动态池可设 `false`；`enabled: false` 时不建此组） | **AI 独立出口**（支持任意国家静态家宽、动态家宽池或自建独享 VPS）。`primary` 有值且 `pinOnly: true` 时组是**封闭**的：指定 IP 挂了就落 `REJECT`，绝不静默漂移；`enabled: false` 纯机场模式下自动隐藏，所有引用无缝改投 `AI` 组 |
+| `前置-亚洲` / `前置-美洲` / `前置-欧洲` | url-test | 按出口节点所在洲自适应收编对应洲机场节点（单洲机场缺节点时自动放宽为 `前置-全球`） | 独立出口节点的 `dialer-proxy`，负责「本机 → 同洲机场跳板 → 独立出口」；`tolerance: 200` 防抖，**永远只建当前出口所需的 1 个前置组**（不铺开空组），海外直连设 `inject: 'strip'` 时自动省去建组 |
 | `AUTO`                             | fallback | **全部地区组**按顺序：`JP` → `SG` → `KR` → `HK` → `TW` → `US` → `UK` → `DE` → `FR` → `CA` → `EU` → `OT` | 默认出口。**按国家顺序**取第一个活的（日本优先），国家内部由地区组按延迟挑最快；所有地区组都挂才落到 `OT` |
 | `AI`                               | fallback | **剔除 `HK` 且不追加 `OT`**：`JP` → `SG` → `KR` → `TW` → `US` → `UK` → `DE` → `FR` → `CA` → `EU` | 机场 AI 组（Google、中转站），**不含住宅节点**；默认排除受限区 `HK` 与可能含俄/南极等未知节点的 `OT`，防触发 403 |
-| `OT`                               | url-test | 只收**没有单列国家**的节点（澳洲/土耳其/印度…）      | 「其它地区」兜底：`filter: '.*'` 再排除全部 11 个声明地区组（含 `HK`），仅挂在 `AUTO` 末尾；空组自动剔除 |
+| `OT`                               | url-test | 只收**没有单列国家**的节点（澳洲/土耳其/印度…）      | 「其它地区」兜底：`filter: '.*'` 再排除全部 11 个声明地区组（含 `HK`），仅在非空时挂在 `AUTO` 末尾；0 节点时自动隐藏降级为 `select[AUTO, REJECT]` |
 | `CATCH`                            | select   | `AUTO` / `DIRECT` / `REJECT`         | `MATCH` 兜底 + **手动总闸**                                                                                   |
 | `ADS_FILTER`                       | select   | `REJECT` / `DIRECT`                  | 广告/统计域名开关                                                                                               |
 | `NSFW`                             | fallback | `JP/TW/KR/US/DE`                     | NSFW 规则出口                                                                                               |
-| `TW/HK/JP/KR/SG/US/UK/FR/DE/CA/EU` | url-test | 对应地区节点                               | 地区组，按延迟自动选；节点数为 0 的组会被自动剔除                                                                              |
+| `TW/HK/JP/KR/SG/US/UK/FR/DE/CA/EU` | url-test | 对应地区节点（0 节点时自动隐藏兜底 `AUTO`）         | 地区组，按延迟自动选；某份订阅缺该国节点时自动降级为 `hidden: true` 的 `select[AUTO, REJECT]`（不进 `AUTO`/`AI`、不占面板，且确保后置 `+rules` 引用 `UK` 等组名永不报错） |
 
 **几个容易踩的点：**
 
@@ -223,55 +223,72 @@ python3 -c "import sys,json;d=json.load(sys.stdin)['proxies'];[print(g,d[g]['typ
 
 ---
 
+## 九层反截胡规则优先级与规则集分工
+
+`getRules()` 严格按以下 9 层顺序排列，由 `build-flclash.js` 在每次构建期执行防遮蔽断言：
+
+1. **局域网回环与 SSH 22 直连**：`GEOIP,LAN` / `private.mrs` / `lancidr` / `DST-PORT,22,DIRECT`（最高优先级，绝不被 TUN 或非中国顶级域名截胡）。
+2. **协议防漏与 IPv6 快速回退闸门**：阻断 `UDP 443`（QUIC 1ms 退回 TCP 443）、可选 11 条内联 WebRTC STUN 阻断、Anthropic `2607:6bc0::/32 REJECT`（开启 `geminiToResidential` 时同步追加 Google IPv6 段快速 `REJECT`）。
+3. **应用级进程 / 包名分流**：内置 **23 条**进程与包名规则（Claude / ChatGPT / Codex 11 条锁住宅；Gemini / Antigravity / Devin 6 条锁 `AI` 或随开关切住宅；Cue / Wise / Twitter 等 6 条锁 `US`）+ `applications` 直连工具集。
+4. **Claude + OpenAI（ChatGPT / Codex）同源护盾**：桌面 `IP-ASN,399358` + `160.79.104.0/21` + 可选 `aiStaticToAI` + 本地即时生效 `ai-strict.list` + MetaCubeX `anthropic.mrs` + `openai.mrs` + `residential.list`（有家宽/独享节点走 `住宅出口`，纯机场 `enabled: false` 时自动走 `AI` 组）。
+5. **Gemini + Google AI 全链路同源护盾**：抢在广告拦截、国内 `cn` 与 `directExtra`（及任何个人后置国别 TLD 直连规则）之前，将本地 `gemini.list`（含多国 Google 区域后缀）+ MetaCubeX `google-deepmind.mrs` + `ai.yaml` (`forAI`) + `google.mrs` + `googleip.mrs` + 窄 TUN Google IPv4 网段全部统一送入无 `HK`/无 `OT` 的 `AI` 组（或随 `geminiToResidential: true` 原子切换至 `住宅出口`）。
+6. **恶意关键词与广告拦截**：`adobe.io` (`REJECT`) + MetaCubeX `category-ads-all.mrs` (`ADS_FILTER`) —— 排在三大 AI 之后防误杀遥测验证，排在国内直连与海外泛域名之前确保真正生效。
+7. **国内直连与 Apple 省流**：`cn.mrs` / `GEOSITE,cn` / `direct-extra.list`（仅保留通用国内直连补充，不硬编码 `.co.jp` 等海外国别后缀）/ `apple.mrs` / `icloud.mrs` / `cncidr` / `GEOIP,CN`。
+8. **专项服务策略组**：`nsfw.list` (`NSFW`) / `github.mrs` / `onedrive.mrs` / `telegram.mrs` / `telegramcidr`（排在海外泛规则之前，不再被全局规则截胡，且零 `IP-ASN` 移动端不卡死）。
+9. **海外通用代理与总闸兜底**：`geolocation-!cn.mrs` (`proxy`) / `gfw.mrs` / `tld-!cn.mrs` (`tld-not-cn`) / `MATCH,CATCH`。
+
+### 三个 AI 本地规则集为什么分开维护
+
+一条 `RULE-SET` 只能指向一个策略组，且必须满足不同计费模式下的精细路由诉求：
+
+| 本地文件 | 上游 `.mrs` 搭档 | 默认目标组 | 职责边界 |
+| --- | --- | --- | --- |
+| `ruleset/ai-strict.list` | `anthropic.mrs` + `openai.mrs` | `住宅出口`（无家宽时自动走 `AI`） | Claude / ChatGPT / Codex / Sora 核心主站、API、Azure Blob 产物、Turnstile/Arkose/Auth0/WorkOS/Persona/Stripe 及前端遥测（纯 `DOMAIN`/`DOMAIN-SUFFIX`，100% 零双 IP） |
+| `ruleset/gemini.list` | `google-deepmind.mrs` + `google.mrs` + `googleip.mrs` | `AI`（`geminiToResidential: true` 时切 `住宅出口`） | Gemini / AI Studio / NotebookLM / Jules / DeepMind / Google 账号鉴权 / 多国 `google.*` 后缀 / `googleapis` / `gstatic`（纯 `DOMAIN`/`DOMAIN-SUFFIX`，既防香港/俄罗斯 403，又默认替按量家宽省流） |
+| `ruleset/ai.yaml` | — | `AI`（`allAI: true` 时切 `住宅出口`） | 宽泛关键词/正则与第三方 AI 工具（Cursor / Windsurf / Codeium / Perplexity / Poe / HuggingFace / OpenRouter 等） |
+
+---
+
 ## 文件结构
 
-```
+```text
 README.md                 仓库首页：快速开始 + 文档导航（详细内容都在 docs/）
-docs/                     分项文档：配置 / 流量入口 / 客户端 / 坑 / 验证 / 安全
-scripts/                  敏感信息扫描 + 名单同步 + 产物同步检查（scan-sensitive / sync-sensitive / check-artifact-sync）
-.githooks/                pre-commit（敏感信息 + 产物同步）/ commit-msg 本地拦截
-.github/workflows/guard.yml  CI 全历史兜底扫描
-smart.js                  主脚本：建组 + 生成规则（只有逻辑，没有域名清单）
+package.json              零依赖 Node 22+ 统一维护脚本入口（test / build / scan / sync:sensitive）
+docs/                     分项文档：配置 / 流量入口 / 客户端 / 踩坑 / 验证 / 防漏安全
+scripts/                  运维与安全护栏（兼容 Node 22+ --experimental-strip-types 与 Bun）
+├── scan-sensitive.mjs              全仓文件 + 提交历史敏感值与本机 /Users/ 私人路径扫描
+├── sync-sensitive.mjs              从本地凭据（含一行串解析）与白名单生成 .sensitive-patterns
+├── check-artifact-sync.ts          校验 flclash.js 构建指纹与 smart.js 严格同步
+├── check-groups.ts                 订阅配置组环、悬空引用与空组静态体检
+├── clear-system-proxy.ts           窄 TUN 下智能清理死系统代理（保留在用客户端监听口）
+├── local.clear-system-proxy.plist  launchd 定时巡检模板（安装时替换 __REPO_ROOT__）
+├── quit-clash-party.ts             毫秒级 pgrep 四层彻底退出 Clash Party 并清理出口
+├── pf-killswitch.ts                macOS PF 物理网卡级 fail-closed 防直连泄漏工具
+└── lib-yaml.ts                     零依赖跨运行时（Bun / Node 系统 libyaml）YAML 1.2 解析器
+.githooks/                pre-commit（敏感信息 + 产物同步）/ commit-msg 本地提交拦截
+.github/workflows/
+├── guard.yml             CI 全历史敏感信息扫描 + 构建契约自检 + 产物同步 + claude-guard 自测
+└── pages.yml             GitHub Pages 自动部署在线可视化配置器
+smart.js                  主覆写脚本：策略组、跨项依赖联动与 9 层分流规则引擎
 flclash.js                FlClash 单文件覆写（占位符版，由 build-flclash.js 生成，勿手改）
-build-flclash.js          生成器：配置（USER_CONFIG 置顶）+ smart.js 全文 → flclash.js / flclash-private.js（含构建期自检）
-flclash-credentials.json  私有凭据（.gitignore 排除，生成私有版用）
-flclash-private.js        生成的私有版（.gitignore 排除，粘贴到手机）
-ruleset/
-├── ai-strict.list        AI 服务商精确域名 → 住宅出口（含 Turnstile/auth0/Persona/遥测）
-├── ai.yaml               AI 相关但走机场的部分（forAI：宽泛匹配、Google 全量、中转站）
-├── residential.list      非 AI 的账号/支付/电商 → 住宅出口
+build-flclash.js          生成器 + 沙箱首条命中契约自检 + 配置器同源校验
+flclash-credentials.json  私有凭据（.gitignore 排除，生成手机私有版用）
+flclash-private.js        生成的手机私有版（.gitignore 排除）
+tools/
+└── smart-configurator.html  零依赖离线/在线单文件可视化配置器（默认禁止节点密码明文落盘 localStorage）
+ruleset/                  本仓库即时生效的 8 份轻量清单（大体积规则统一走 MetaCubeX .mrs 二进制源）
+├── ai-strict.list        Claude / OpenAI 精确域名 → 住宅出口
+├── gemini.list           Gemini / Google AI 与同源鉴权静态域名 → AI（可选切住宅出口）
+├── ai.yaml               泛 AI 工具与宽泛规则（forAI）→ AI
+├── residential.list      非 AI 的高风控账号/支付域名 → 住宅出口
 ├── direct-extra.list     补充直连域名
-├── auto-extra.list       Google 通用资产 → AUTO
-├── github.yaml           GitHub 域名 → AUTO
-├── global.yaml           国外域名大全（forGlobal，33k 行，走 AUTO）
-├── telegram.yaml         Telegram 网段/域名 → 代理
-├── webrtc-guard.list     WebRTC/STUN 探测拦截（可选，默认不启用，见 `webrtcGuard`）
-├── custom.list           自定义规则
-├── nsfw.list             NSFW 规则
-└── empty.list            FlClash 占位空集（订阅规则引用未知规则集时指向它，避免拒载）
-residential.example.yaml  住宅节点覆写模板（Clash Party 用，只放凭据，不提交）
-PAC.js                    系统代理「代理模式 PAC」用的脚本（浏览器按域名自动选代理）
-rules.module              iOS Shadowrocket 模块
-surge/                    Surge 配置模板（历史产物，与本项目 mihomo 主链路无关）
-hermes.js                 Hermes 相关域名固定走同一条代理的规则片段（独立脚本，未接进 smart.js）
-assets/                   图标资源
-claude-guard/             Claude Code 启动守卫 + 环境体检（详见 [claude-guard/README.md](../claude-guard/README.md)）
-├── claude-guard.zsh      函数库：~/.zshrc 只 source 这一个文件
-├── guard.conf            集中配置：端口 / 超时 / 白名单 / node 路径
-├── allowed-exit-ips      出口 IP 白名单（.gitignore 排除，缺失或为空 → 拒绝启动）
-├── .exit-ip.log          24h 出口稳定性日志（含真实出口 IP，受 .gitignore / scan-sensitive / sync-sensitive 保护）
-├── config-check.mjs      生效配置「仅代理」判定（Node，零网络）
-├── zshrc.snippet         ~/.zshrc 加载器片段（install / uninstall 用）
-├── install.sh / uninstall.sh / selftest.zsh
-└── claude-settings.example.json   settings.json 的 env 参考模板
+├── webrtc-guard.list     WebRTC/STUN 探测阻断基准清单（与 smart.js 内联数组构建期逐条比对）
+├── nsfw.list             NSFW 专项规则 → NSFW 组
+└── empty.list            FlClash 占位空集（兜底订阅残留未知 rule-provider 引用）
+residential.example.yaml  住宅节点 +proxies 本地覆写模板
+x-smart.example.yaml      x-smart 自定义配置完整示例模板
+PAC.js                    系统代理 PAC 按需分流脚本（同步覆盖 Claude / GPT / Gemini）
+rules.module              iOS Shadowrocket 通用补充模块
+assets/                   策略组国旗图标与架构 SVG 图表
+claude-guard/             Claude Code 启动守卫 + 环境体检（详见 claude-guard/README.md）
 ```
-
-### 两个 AI 清单为什么不能合并
-
-一条 `RULE-SET` 只能指向一个策略组。住宅和机场是两个不同出口，**物理上必须是两个 rule-provider**。  
-两者按「是否怕风控」划边界，不重复：
-
-| 文件               | 目标组      | 装什么                                | 举例                                                        |
-| ---------------- | -------- | ---------------------------------- | --------------------------------------------------------- |
-| `ai-strict.list` | 住宅出口     | 有账号体系、会风控的服务商**精确域名**              | `claude.ai`、`challenges.cloudflare.com`、`withpersona.com` |
-| `ai.yaml`        | AI 组（机场） | 宽泛 `KEYWORD`/`REGEX`、Google 全量、中转站 | `DOMAIN-REGEX,google.*`、`mcp.so`、`z.ai`                   |

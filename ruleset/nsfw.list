@@ -1,4 +1,4 @@
-USER-AGENT,Argo*
+# NSFW 专用分流清单 -> NSFW 策略组（格式：classical + text，禁止行尾注释）
 DOMAIN-KEYWORD,jav
 DOMAIN-KEYWORD,PORN
 DOMAIN-KEYWORD,missav
@@ -14,8 +14,4 @@ DOMAIN-SUFFIX,javdb.com
 DOMAIN-SUFFIX,netflav.com
 DOMAIN-SUFFIX,hembed.com
 DOMAIN-SUFFIX,av01.tv
-DOMAIN-SUFFIX,av01.tv
-DOMAIN-SUFFIX,mushroomtrack.com
-DOMAIN-SUFFIX,surrit.com
 DOMAIN-SUFFIX,hanime1.me
-DOMAIN-SUFFIX,hembed.com

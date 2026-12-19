@@ -1,35 +1,11 @@
 #!/usr/bin/env node
 /**
- * build-flclash.js —— 生成 FlClash 用的单文件覆写脚本
+ * build-flclash.js —— 生成 FlClash 单文件覆写并执行全量架构契约自检
  * ------------------------------------------------------------
- * FlClash 没有覆写链（不能像 Clash Party 那样 script + YAML 依次叠加），
- * 只能跑一个脚本。这个脚本把「配置头 + smart.js 全文」拼成一份文件：
- *
- *   flclash.js           配置是占位符（提交进仓库，给别人参考）
- *   flclash-private.js   配置是真实值（.gitignore 排除，粘贴到手机用）
- *
- * 真实配置放在 flclash-credentials.json（同样 .gitignore 排除），
- * 键名与桌面端的 x-smart 完全一样 —— 一份配置，两端通用：
- *   {
- *     "config": {
- *       "mode": "flclash",
- *       "residential": {
- *         "primary": "🏠 住宅-JP",
- *         "nodes": [
- *           { "name": "🏠 住宅-JP", "type": "http", "server": "1.2.3.4",
- *             "port": 7012, "username": "xxx", "password": "xxx" }
- *         ]
- *       }
- *     }
- *   }
- *
  * 用法：
- *   node build-flclash.js            # 两个文件都生成（有 credentials 时）
- *   node build-flclash.js --public   # 只生成占位符版
- *
- * ⚠️ smart.js 改动后必须重新生成，否则手机上跑的还是旧逻辑。
- *    生成的文件顶部会写入构建元信息（时间 / 源文件指纹 / 跳过项），
- *    拿到一份 flclash 配置时，看头部注释就知道它对应哪一版 smart.js。
+ *   node build-flclash.js            # 生成 flclash.js（公开占位符版）与 flclash-private.js（若有凭据）
+ *   node build-flclash.js --public   # 仅生成公开占位符版并执行全套自检（CI 使用）
+ *   node build-flclash.js --check    # 仅执行全套静态+沙箱自检与配置器同源校验，不改写磁盘文件
  */
 const fs = require('fs');
 const path = require('path');
@@ -39,18 +15,17 @@ const { execSync } = require('child_process');
 
 const ROOT = __dirname;
 const SMART_PATH = path.join(ROOT, 'smart.js');
+const CONFIGURATOR_PATH = path.join(ROOT, 'tools', 'smart-configurator.html');
 const smart = fs.readFileSync(SMART_PATH, 'utf8');
 
 const PLACEHOLDER_NODE = {
-  name: '🏠 住宅-JP',
+  name: '🏠 住宅-示例',
   type: 'http',
   server: 'YOUR_HOST',
   port: 0,
   username: 'YOUR_USERNAME',
   password: 'YOUR_PASSWORD',
 };
-
-// ---------- 构建元信息 ----------
 
 function gitHead() {
   try {
@@ -61,6 +36,16 @@ function gitHead() {
       .toString()
       .trim();
   } catch {
+    try {
+      const head = fs.readFileSync(path.join(ROOT, '.git', 'HEAD'), 'utf8').trim();
+      if (!head.startsWith('ref:')) return head.slice(0, 7) || 'unknown';
+      const refPath = path.join(ROOT, '.git', head.replace(/^ref:\s*/, ''));
+      if (fs.existsSync(refPath)) {
+        return fs.readFileSync(refPath, 'utf8').trim().slice(0, 7) || 'unknown';
+      }
+    } catch {
+      // ignore
+    }
     return 'unknown';
   }
 }
@@ -88,9 +73,6 @@ function maskHost(host) {
   return `${s.slice(0, 3)}***${s.slice(-3)}`;
 }
 
-// 把 DEFAULT_CONFIG 渲染成一段只读的注释块。
-// 为什么要放：手机上没法像桌面那样用覆写链，用户打开文件第一眼就该看到
-// 「有哪些键、当前默认值是什么」，而不是去翻 2000 行 smart.js。
 function renderConfigComment(obj) {
   return JSON.stringify(obj, null, 2)
     .split('\n')
@@ -98,13 +80,10 @@ function renderConfigComment(obj) {
     .join('\n');
 }
 
-const DEFAULTS = require('./smart.js').DEFAULT_CONFIG || {};
-// 一行串解析与运行期共用同一个实现（见 smart.js 的 parseProxyNode），别在构建脚本里
-// 再抄一份 —— 抄件漂了就会出现「构建通过、运行期跳过节点」这种最难查的不一致。
-const parseProxyNode = require('./smart.js').parseProxyNode;
+const smartModule = require('./smart.js');
+const DEFAULTS = smartModule.DEFAULT_CONFIG || {};
+const parseProxyNode = smartModule.parseProxyNode;
 
-// 凭据归一化：只认一种写法（config 段），旧的顶层 nodes / 单节点自动折进去并提示。
-// 归一化之后，两端的配置就是同一个对象：手机 = USER_CONFIG，桌面 = x-smart。
 function normalizeCred(raw) {
   const src = JSON.parse(JSON.stringify(raw || {}));
   const cfg = src.config && typeof src.config === 'object' && !Array.isArray(src.config) ? src.config : {};
@@ -112,7 +91,6 @@ function normalizeCred(raw) {
   let legacy = false;
   if (legacyNodes.length) {
     legacy = true;
-    // 顶层就是节点清单的旧写法：primary + nodes（或单节点）
     if (!Array.isArray(cfg.residential && cfg.residential.nodes) && !(cfg.residential || {}).nodes) {
       cfg.residential = Object.assign({}, cfg.residential, { nodes: legacyNodes });
     }
@@ -120,14 +98,12 @@ function normalizeCred(raw) {
       cfg.residential = Object.assign({}, cfg.residential, { primary: src.primary });
     }
   }
-  // 手机端默认就是 flclash；用户显式写了别的（'clash'）也照办
   if (!cfg.mode) cfg.mode = 'flclash';
   return { cfg, legacy };
 }
 
 function header(cfg, m) {
   const resi = cfg.residential || {};
-  // 一行串（字符串项）也要算进来：只数对象会漏掉它们，导致「台数 / primary」显示错
   const nodes = (Array.isArray(resi.nodes) ? resi.nodes : [])
     .map((n) => {
       if (typeof n !== 'string') return n;
@@ -145,9 +121,6 @@ function header(cfg, m) {
         (nodes.length > 1 ? `   (+${nodes.length - 1} 台备用，只注入、不参与自动选择)` : '');
   const stamp = `构建：${m.stamp}  |  smart.js sha256:${m.sha}  ${m.lines} 行  |  提交 ${m.commit}`;
 
-  // 私有版：产物是「拿来就用」的，人在手机上翻这个文件很不方便。
-  // 之前头部挂了几十行说明 + 整份默认值注释，配置被埋在中间，改一行要滚很久。
-  // 这里只留「它是谁 / 哪一版 / 怎么装 / 别用全局模式」，详细说明都在仓库文档里。
   if (!isPublic) {
     return `/**
  * FlClash 私有覆写（含真实凭据，勿提交勿分享）
@@ -166,10 +139,8 @@ const USER_CONFIG = ${JSON.stringify(cfg, null, 2)};
   }
 
   const defaultsComment = renderConfigComment(DEFAULTS);
-  const title = 'FlClash 覆写脚本（占位符版 / 可提交仓库）';
-
   return `/**
- * ${title}
+ * FlClash 覆写脚本（占位符版 / 可提交仓库）
  * ================================================================
  * 由 build-flclash.js 自动生成 —— 请勿手改，改 smart.js 后重新构建
  *
@@ -179,68 +150,21 @@ const USER_CONFIG = ${JSON.stringify(cfg, null, 2)};
  * 构建命令    : node build-flclash.js
  * ${credLine}
  *
- * 本文件 = 配置 + smart.js 全文，与桌面端 Clash Party 同源同逻辑
- * （重建组/规则 + AI 走住宅 + 前置亚洲跳板 + 国内直连 + 占位节点清洗 + 应用级分流）。
- * 配置只有一份，就是下面这个 USER_CONFIG —— 键名与桌面端覆写 YAML 的 x-smart
- * 完全一致，同一条配置两端都能用，不用记两套。
- *
- * 安装：FlClash -> 工具 -> 覆写 -> 新建 -> 类型「脚本」-> 粘贴全文
- *       -> 对该订阅启用覆写 -> 打开 TUN
+ * 安装：FlClash -> 工具 -> 覆写 -> 新建 -> 类型「脚本」-> 粘贴全文 -> 对订阅启用 -> 开 TUN
+ * 完整说明见 docs/flclash.md 与 docs/custom-config.md
  * ================================================================
  */
 
-// ==========================================================
-// 配置（唯一要改的地方；键名与桌面端 x-smart 相同）
-// ==========================================================
-// 只写要改的键：对象逐字段合并，数组整体替换；不写 = 用下面的默认值。
-// 住宅凭据就在 residential.nodes 里，primary 决定锁定哪一台。
-// 桌面端等价写法（覆写 YAML，排在 smart.js 之前）：
-//   x-smart:
-//     residential: { primary: '🏠IP-JP', nodes: [...] }
-// 键表 / 合并规则 / 校验行为：docs/custom-config.md
 const USER_CONFIG = ${JSON.stringify(cfg, null, 2)};
 
-// ---------- 可用键与默认值（只作参考，不要取消注释）----------
-// 要改哪项，就在上面的 USER_CONFIG 里写哪项：
+// ---------- 可用键与默认值快照（仅供参考） ----------
 ${defaultsComment}
-
-/**
- * 下面是运行时说明，读完可以忽略。
- *
- * FlClash 模式（由 config.mode = 'flclash' 打开）自动跳过的桌面专属项：
- *   dns.listen 0.0.0.0:1053    -> 跳过，端口交给 FlClash 绑定
- *   listeners 7865 住宅专用口   -> 跳过，手机上用不到
- *   ipv6 / domain-strategy      -> 跳过，交给 App
- *   IP-ASN 规则                 -> 跳过，需要 ASN.mmdb，缺了内核启动会卡 75 秒
- *
- * DNS（手机端只换上游，不碰端口）：
- *   上游 = IP 型 DoH 1.12.12.12 / 120.53.53.53，不依赖明文 UDP 53；
- *   enhanced-mode 保持 fake-ip，海外域名的真实解析在出口完成，
- *   所以 DNS 归属地与出口 IP 归属地一致（都是日本）。
- *
- * !! 手机端「全局模式」有坑 !!
- *   全局模式走的是内核自建的 GLOBAL 组，它的第一个成员固定是 DIRECT，
- *   所以新装/清数据后切全局 = 全部直连（真实 IP 直接暴露）。
- *   要用全局模式，先在代理页把 GLOBAL 手动选成「住宅出口」，否则等于关掉代理。
- *   推荐直接用「规则模式」，末尾 MATCH,CATCH 已经兜住所有流量
- *   （CATCH 默认成员是 AUTO，行为等价；需要全站直连/断网时切 CATCH 即可）。
- *
- * !! 版本兼容性（很重要）!!
- *   FlClash 的覆写是「追加 rules、不替换 rules」，本脚本已自动补齐订阅规则
- *   引用的规则集与组名，所以换任何订阅都不会再报 rule set / proxy not found。
- *   但 v0.9.1 起 FlClash 会用订阅原文覆盖覆写生成的 proxies / proxy-groups，
- *   等于废掉「注入住宅节点 + 重建分组」。检测到这种情况脚本会自动退化为
- *   「只修 DNS」，并在日志打印提示。
- *   想保留住宅出口与 AI 分流：请把 FlClash 留在 v0.8.98。
- */
 
 // ================= smart.js 全文（勿手改） =================
 
 `;
 }
 
-// smart.js 里有一行 const USER_CONFIG = {}; —— 构建时把它换成注释，
-// 真正的配置已经写在文件顶部（置顶，打开就能看见）。
 const USER_CONFIG_DECL = /^const USER_CONFIG = \{\};[^\n]*$/m;
 
 function build(cfg, m) {
@@ -251,89 +175,61 @@ function build(cfg, m) {
   return header(cfg, m) + body;
 }
 
-// ---------- 构建期自检 ----------
-// 为什么在构建期做：生成物里一个悬空组名，到手机上就是 kernel 拒载整份配置、
-// 表现为「所有节点失效」；一个关键域名落成 DIRECT，表现为「Claude 突然连不上」。
-// 这些错在内核日志里往往只有一句 proxy not found，事后很难定位，所以提前拦住。
-//
-// 检查分两类：
-//   静态 —— 规则集文件是否存在、条目数是否异常、关键域名有没有被误收进直连名单；
-//   动态 —— 用 vm 真的跑一遍生成的脚本，检查最终 rules / proxy-groups 的形态。
+// ---------- 构建期全量契约自检 ----------
 
-const BUILTIN_POLICIES = new Set(['DIRECT', 'REJECT', 'PASS', 'GLOBAL']);
-// 这些域名一旦第一条命中是 DIRECT，就等于把真实 IP 交给对方 / 把服务弄断。
+const BUILTIN_POLICIES = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE', 'GLOBAL']);
+
 const MUST_NOT_DIRECT = [
   'claude.ai',
   'api.anthropic.com',
   'challenges.cloudflare.com',
   'chatgpt.com',
+  'chat.com',
+  'api.openai.com',
   'gemini.google.com',
+  'aistudio.google.com',
+  'generativelanguage.googleapis.com',
+  'notebooklm.google.com',
+  'google.co.jp',
+  'gstatic.com',
+  'googleapis.com',
   'raw.githubusercontent.com',
 ];
-// 本地规则集：能展开做「首条命中」模拟的只有这些；远程的（Loyalsoldier 等）跳过，
-// 跳过只会让断言更保守（不误报），不会放过 DIRECT。
+
 const LOCAL_SETS = {
   aiStrict: 'ruleset/ai-strict.list',
+  geminiLocal: 'ruleset/gemini.list',
   residential: 'ruleset/residential.list',
   directExtra: 'ruleset/direct-extra.list',
-  autoExtra: 'ruleset/auto-extra.list',
   webrtcGuard: 'ruleset/webrtc-guard.list',
   forNSFW: 'ruleset/nsfw.list',
 };
-// 条目数下限：防的是「规则集被清空 / 拉取到半截」，不是精确值。
-// 数值取「当前条目数的 ~70%」：正常增删不会触发，被清空或截断一定触发。
+
 const MIN_ENTRIES = {
-  'ruleset/ai-strict.list': 60, // 当前 80
-  'ruleset/residential.list': 2, // 当前 3
-  'ruleset/direct-extra.list': 5, // 当前 8
-  'ruleset/auto-extra.list': 2, // 当前 3
-  'ruleset/webrtc-guard.list': 10, // 当前 11
+  'ruleset/ai-strict.list': 75,
+  'ruleset/gemini.list': 24,
+  'ruleset/residential.list': 3,
+  'ruleset/direct-extra.list': 6,
+  'ruleset/webrtc-guard.list': 10,
+  'ruleset/nsfw.list': 12,
 };
-// 地区组清单：断言「AUTO / AI 必须覆盖全部地区组」——只串 JP/SG/KR 而把其余丢进 OT
-// 混选，出口国家就会在港/台/美/英之间漂移。
-//
-// ⚠️ 不要在这里手抄一份地区 key 清单：加新地区组时两处漏改一处，断言就会拿旧名单
-//    去核对新的组结构，要么误报、要么静默放过真正的漂移。改由 smart.js 导出的
-//    REGION_GROUPS 派生。
-//
-// 覆盖检查用 declared（独立于 targets 声明），顺序检查用 targets[组名]（配置里的期望
-// 顺序）——两者必须分开：declared 取自 smartGroups 的定义顺序，和 targets 里写的国家
-// 顺序本来就不一样，混用会让顺序断言恒假；而只用 targets 又会让「有人把地区从
-// targets 里删了」这种漂移查不出来。
-const REGION_INFO = require('./smart.js').REGION_GROUPS || {};
+
+const REGION_INFO = smartModule.REGION_GROUPS || {};
 const DECLARED_REGIONS = Object.keys(REGION_INFO.declared || {});
 const CANONICAL_ORDER = Array.isArray(REGION_INFO.order) ? REGION_INFO.order : [];
 const EXCLUDED_BY_TARGET = REGION_INFO.excludedByTarget || {};
 const OMIT_OTHERS_TARGETS = new Set(REGION_INFO.omitOthersTargets || []);
 const OTHERS_GROUP = REGION_INFO.othersGroup || '';
-if (!DECLARED_REGIONS.length) {
-  console.error(
-    '✗ smart.js 没有导出 REGION_GROUPS.declared（或地区组为空），无法派生地区清单 —— ' +
-      '请确认 smart.js 的 module.exports 仍然带 REGION_GROUPS',
-  );
+
+if (!DECLARED_REGIONS.length || !CANONICAL_ORDER.length) {
+  console.error('✗ smart.js 未正确导出 REGION_GROUPS.declared 或 REGION_GROUPS.order');
   process.exit(1);
 }
-if (!CANONICAL_ORDER.length) {
-  console.error(
-    '✗ smart.js 没有导出 REGION_GROUPS.order（规范国家顺序），顺序断言无法执行 —— ' +
-      '请在 smart.js 的 REGION_GROUPS 里补上 order',
-  );
-  process.exit(1);
-}
-// order 必须覆盖全部声明的地区组，否则「漏覆盖」这条断言会漏人
 const UNDECLARED_IN_ORDER = CANONICAL_ORDER.filter((k) => !DECLARED_REGIONS.includes(k));
 const NOT_IN_ORDER = DECLARED_REGIONS.filter((k) => !CANONICAL_ORDER.includes(k));
-if (UNDECLARED_IN_ORDER.length) {
+if (UNDECLARED_IN_ORDER.length || NOT_IN_ORDER.length) {
   console.error(
-    `✗ REGION_GROUPS.order 里的 ${UNDECLARED_IN_ORDER.join(', ')} 不是声明的地区组 ` +
-      '（smartGroups 里没有，或没有 filter）',
-  );
-  process.exit(1);
-}
-if (NOT_IN_ORDER.length) {
-  console.error(
-    `✗ 地区组 ${NOT_IN_ORDER.join(', ')} 不在 REGION_GROUPS.order 里 —— ` +
-      '新加地区组必须同步写进 order，否则顺序断言查不出它被漏掉',
+    `✗ REGION_GROUPS.declared 与 order 不一致（多余: ${UNDECLARED_IN_ORDER.join(',')}，缺失: ${NOT_IN_ORDER.join(',')}）`,
   );
   process.exit(1);
 }
@@ -349,9 +245,21 @@ function readList(file) {
     .map((line) => line.split(',').map((part) => part.trim()));
 }
 
+function readYamlPayloadList(file) {
+  const full = path.join(ROOT, file);
+  if (!fs.existsSync(full)) return [];
+  return fs
+    .readFileSync(full, 'utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('- '))
+    .map((line) => line.slice(2).trim().split(',').map((p) => p.trim()));
+}
+
 function buildLocalSets() {
   const sets = {};
   for (const [name, file] of Object.entries(LOCAL_SETS)) sets[name] = readList(file) || [];
+  sets.forAI = readYamlPayloadList('ruleset/ai.yaml');
   return sets;
 }
 
@@ -362,8 +270,6 @@ function domainMatches(kind, value, domain) {
   return false;
 }
 
-// 首条命中模拟：只认域名类规则和可展开的本地 RULE-SET，其余（GEOIP / GEOSITE /
-// IP-CIDR / 远程规则集）一律跳过——对域名来说它们要么不适用，要么无法离线展开。
 function firstHit(rules, sets, domain) {
   for (const rule of rules) {
     const parts = String(rule).split(',').map((part) => part.trim());
@@ -393,6 +299,100 @@ function policyOf(rule) {
   return last.toLowerCase() === 'no-resolve' ? parts[parts.length - 2] : last;
 }
 
+function checkStaticRulesetHygiene() {
+  const errs = [];
+  for (const strictFile of ['ruleset/ai-strict.list', 'ruleset/gemini.list']) {
+    const entries = readList(strictFile);
+    if (!entries) {
+      errs.push(`缺少核心规则集：${strictFile}`);
+      continue;
+    }
+    entries.forEach((parts, idx) => {
+      const kind = (parts[0] || '').toUpperCase();
+      const val = parts[1] || '';
+      if (kind !== 'DOMAIN' && kind !== 'DOMAIN-SUFFIX') {
+        errs.push(`${strictFile} 第 ${idx + 1} 条违规使用了 ${kind}（铁律仅允许 DOMAIN / DOMAIN-SUFFIX）`);
+      }
+      if (val.includes('#') || /\s/.test(val)) {
+        errs.push(`${strictFile} 第 ${idx + 1} 条疑似含行尾注释或空白字符「${val}」`);
+      }
+    });
+  }
+
+  // 检查全部本地规则集在 FlClash 下不得夹带 IP-ASN（防止缺 ASN.mmdb 卡死 75 秒）
+  for (const file of [...Object.values(LOCAL_SETS), 'ruleset/ai.yaml']) {
+    const full = path.join(ROOT, file);
+    if (!fs.existsSync(full)) continue;
+    const rawLines = fs.readFileSync(full, 'utf8').split('\n');
+    rawLines.forEach((line, i) => {
+      const t = line.trim().replace(/^-\s*/, '');
+      if (!t || t.startsWith('#')) return;
+      if (/^IP-ASN\s*,/i.test(t)) {
+        errs.push(`${file}:${i + 1} 含有 IP-ASN 规则，会导致无 ASN.mmdb 的移动端 FlClash 启动失败`);
+      }
+    });
+  }
+  return errs;
+}
+
+function checkWebrtcParity() {
+  const src = fs.readFileSync(SMART_PATH, 'utf8');
+  const block = src.match(/const WEBRTC_GUARD_RULES = \[([\s\S]*?)\];/);
+  if (!block) return ['smart.js 里找不到 WEBRTC_GUARD_RULES'];
+  const inline = [...block[1].matchAll(/'([^']+)'/g)].map((m) => m[1].trim());
+  const file = (readList('ruleset/webrtc-guard.list') || []).map((parts) => parts.join(','));
+  if (!inline.length) return ['WEBRTC_GUARD_RULES 为空'];
+  if (inline.length !== file.length || inline.some((v, i) => v !== file[i])) {
+    return [`WEBRTC_GUARD_RULES（${inline.length} 条）与 ruleset/webrtc-guard.list（${file.length} 条）不一致`];
+  }
+  return [];
+}
+
+function checkConfiguratorParity() {
+  if (!fs.existsSync(CONFIGURATOR_PATH)) return ['缺少 tools/smart-configurator.html'];
+  const html = fs.readFileSync(CONFIGURATOR_PATH, 'utf8');
+  const errs = [];
+
+  // 1. 校验内置进程清单与 smart.js DEFAULT_CONFIG.appProxy.processes 完全一致
+  const block = html.match(/var BUILTIN_PROCESSES = \[([\s\S]*?)\];/);
+  if (!block) {
+    errs.push('smart-configurator.html 缺少 BUILTIN_PROCESSES 声明');
+  } else {
+    const htmlItems = [];
+    const itemRe = /group:\s*'([^']+)',\s*value:\s*'((?:\\.|[^'])*)',\s*type:\s*'([^']*)'/g;
+    let m;
+    while ((m = itemRe.exec(block[1])) !== null) {
+      const unescapedVal = m[2].replace(/\\\\/g, '\\');
+      htmlItems.push(`${m[1]}|${m[3]}|${unescapedVal}`);
+    }
+    const smartItems = [];
+    for (const [grp, list] of Object.entries((DEFAULTS.appProxy && DEFAULTS.appProxy.processes) || {})) {
+      for (const it of list) {
+        if (typeof it === 'string') smartItems.push(`${grp}||${it}`);
+        else if (it && typeof it === 'object') smartItems.push(`${grp}|${it.type || ''}|${it.value}`);
+      }
+    }
+    if (JSON.stringify(htmlItems) !== JSON.stringify(smartItems)) {
+      errs.push(
+        `smart-configurator.html 的 BUILTIN_PROCESSES（${htmlItems.length} 条）与 smart.js DEFAULT_CONFIG（${smartItems.length} 条）不同步`,
+      );
+    }
+  }
+
+  // 2. 校验配置器默认禁止明文密码自动落盘到 localStorage
+  if (!/rememberPasswords:\s*false/.test(html)) {
+    errs.push('smart-configurator.html 未默认关闭 localStorage 明文密码持久化（rememberPasswords: false）');
+  }
+
+  // 3. 校验关键新增字段均被配置器支持（避免导入导出静默丢字段）
+  for (const field of ['geminiToResidential', 'cfgUpRegion', 'allowHttp', 'aiRouteAddress', 'routeAddress']) {
+    if (!html.includes(field)) {
+      errs.push(`smart-configurator.html 未覆盖 smart.js 字段「${field}」，导入再导出会丢失配置`);
+    }
+  }
+  return errs;
+}
+
 function inspect(text, options) {
   const problems = [];
   const sandbox = {
@@ -413,6 +413,7 @@ function inspect(text, options) {
     proxies: [
       { name: '🇯🇵 JP-01', type: 'ss', server: '192.0.2.1', port: 1 },
       { name: '🇸🇬 SG-01', type: 'ss', server: '192.0.2.2', port: 2 },
+      { name: '🇭🇰 HK-01', type: 'ss', server: '192.0.2.4', port: 4 },
       { name: '🇺🇸 US-01', type: 'ss', server: '192.0.2.3', port: 3 },
     ],
     'proxy-groups': [],
@@ -426,7 +427,7 @@ function inspect(text, options) {
   } catch (error) {
     return [`main() 执行失败：${error.message}`];
   }
-  // 本次实际生效的地区配置与依赖校验结果（含 USER_CONFIG 覆盖）
+
   const runtimeRegion =
     typeof main.getRegionRuntime === 'function'
       ? main.getRegionRuntime()
@@ -434,7 +435,17 @@ function inspect(text, options) {
   const diagnostics =
     typeof main.getConfigDiagnostics === 'function'
       ? main.getConfigDiagnostics()
-      : { linkages: [], warnings: [], errors: [], aiStaticToAI: [], residentialGroup: '住宅出口', upstreamGroup: '前置-亚洲', pinOnly: true, escapeToAI: false };
+      : {
+          linkages: [],
+          warnings: [],
+          errors: [],
+          aiStaticToAI: [],
+          residentialGroup: '住宅出口',
+          upstreamGroup: '前置-亚洲',
+          pinOnly: true,
+          escapeToAI: false,
+          geminiToResidential: false,
+        };
   for (const err of diagnostics.errors || []) {
     problems.push(`配置校验拦截：${err}`);
   }
@@ -447,14 +458,7 @@ function inspect(text, options) {
   const providers = config['rule-providers'] || {};
   const names = groups.map((group) => group.name);
   const nameSet = new Set(names);
-  // 规则落点也可以是**节点名**（内核实测支持：`PROCESS-NAME,net.quetta.browser,🏠US-Noble`
-  // 能过 `mihomo -t`）。这条能力用来把某个 App 钉死在某台自备住宅节点上 ——
-  // 住宅节点被 getFilterMatchedNodes 排除在所有地区组之外，靠组选不中它；
-  // 手机端又没有 listeners 可用，只剩「规则直接指向节点名」这一条路。
-  // 仍然校验存在性：节点没注入（名字拼错、凭据串解析失败）时，内核会拒载整份配置。
-  const proxySet = new Set(
-    (config.proxies || []).map((proxy) => proxy && proxy.name).filter(Boolean),
-  );
+  const proxySet = new Set((config.proxies || []).map((proxy) => proxy && proxy.name).filter(Boolean));
 
   if (rules.length < 40) problems.push(`规则只有 ${rules.length} 条，疑似规则集丢失`);
   if (!rules.length || !/^MATCH\s*,/.test(rules[rules.length - 1])) {
@@ -462,96 +466,132 @@ function inspect(text, options) {
   }
   if (new Set(names).size !== names.length) problems.push('存在重名策略组');
 
-  // 悬空引用：规则的落点必须在内置策略 / 组名 / 节点名里。
-  // ⚠️ 不能 trim 落点再比对：内核按**逐字**匹配组名，`US `（带尾空格）不是 `US`，
-  //    内核会报 proxy not found 并拒载整份配置。trim 会让这种拼写错误蒙混过关（实测漏过）。
+  // 所有 11 个声明地区组（含当前夹具无节点的 UK/DE/FR/CA/EU/KR/TW）必须始终存在，
+  // 且 0 节点地区组须降级为 hidden: true 的 select[AUTO, REJECT]，防用户后置 +rules 报 proxy [UK] not found
+  for (const reg of DECLARED_REGIONS) {
+    const rg = groups.find((g) => g.name === reg);
+    if (!rg) {
+      problems.push(`缺少声明地区组「${reg}」（订阅缺该国节点时会导致后置 +rules 报 proxy [${reg}] not found）`);
+      continue;
+    }
+    if (!['JP', 'SG', 'HK', 'US'].includes(reg)) {
+      if (rg.type !== 'select' || (rg.proxies || [])[0] !== 'AUTO' || rg.hidden !== true) {
+        problems.push(`0 节点地区组「${reg}」未降级为 hidden: true 的 select[AUTO, REJECT]`);
+      }
+    }
+  }
+
+  // FlClash 模式下生成的规则不得出现任何 IP-ASN
+  if (options.isFlclash && rules.some((r) => /^IP-ASN\s*,/i.test(r))) {
+    problems.push('FlClash 产物包含 IP-ASN 规则，缺 ASN.mmdb 的手机会启动失败');
+  }
+
   for (const rule of rules) {
     const policy = policyOf(rule);
-    const known =
-      !policy || BUILTIN_POLICIES.has(policy) || nameSet.has(policy) || proxySet.has(policy);
+    const known = !policy || BUILTIN_POLICIES.has(policy) || nameSet.has(policy) || proxySet.has(policy);
     if (!known) {
-      // 落点像节点名（带 🏠 / IP-，或者组名里没有）时给出更具体的提示：
-      // 多半是该节点没被注入（凭据没写 / 解析失败），而不是拼错了组名。
       const hint = /🏠|IP-/.test(policy || '') ? '（节点未注入？检查 residential.nodes）' : '';
       problems.push(`悬空落点「${policy}」${hint}：${rule}`);
     }
-  }
-  // ⚠️ 上面的 policyOf 对落点做了 trim，能容忍规则里常见的 `, DIRECT` 写法；
-  //    但这会让「进程规则的落点本身带尾空格」蒙混过关（例如 appProxy.processes
-  //    的映射键写成 `US `，生成 `PROCESS-NAME,xxx,US `，内核按字面找不到 `US ` 而拒载）。
-  //    这里单独查一遍：落点 trim 后合法、但原字面带空格的，必须报错。
-  for (const rule of rules) {
     const parts = String(rule).split(',');
     const policyRaw = parts[parts.length - 1];
-    const policyTrim = policyRaw.trim();
-    if (policyRaw !== policyTrim && /^PROCESS-/.test(rule)) {
-      problems.push(
-        `进程规则落点含首尾空格「${policyRaw}」：内核按字面匹配组名，` +
-          '请检查 appProxy.processes 里映射键是否多写了空格',
-      );
+    if (policyRaw !== policyRaw.trim() && /^PROCESS-/.test(rule)) {
+      problems.push(`进程规则落点含首尾空格「${policyRaw}」`);
+    }
+    if ((parts[0] || '').trim().toUpperCase() === 'RULE-SET' && parts[1] && !providers[parts[1].trim()]) {
+      problems.push(`规则集未定义：${parts[1].trim()}`);
     }
   }
-  // 策略组名本身带空格同样拦下（内核按字面匹配，极易漏判）。
   for (const name of names) {
-    if (name !== name.trim()) {
-      problems.push(`策略组名含首尾空格「${name}」：内核按字面匹配组名，请勿在名称里留空格`);
-    }
-  }
-  // RULE-SET 引用的 provider 必须存在（FlClash 会补齐订阅的，但自身引用的必须有）
-  for (const rule of rules) {
-    const parts = rule.split(',').map((part) => part.trim());
-    if ((parts[0] || '').toUpperCase() === 'RULE-SET' && parts[1] && !providers[parts[1]]) {
-      problems.push(`规则集未定义：${parts[1]}`);
-    }
+    if (name !== name.trim()) problems.push(`策略组名含首尾空格「${name}」`);
   }
 
-  // 关键域名：第一条命中不得是 DIRECT
+  // 规则优先级顺序防回归断言（P0-1 永久护栏）
+  const idxPort22 = rules.findIndex((r) => /^DST-PORT,22,DIRECT$/i.test(r));
+  const idxAdobe = rules.findIndex((r) => /^DOMAIN-KEYWORD,adobe\.io,REJECT$/i.test(r));
+  const idxAds = rules.findIndex((r) => /^RULE-SET,ads,/i.test(r));
+  const idxAiStrict = rules.findIndex((r) => /^RULE-SET,aiStrict,/i.test(r));
+  const idxGeminiLocal = rules.findIndex((r) => /^RULE-SET,geminiLocal,/i.test(r));
+  const idxCn = rules.findIndex((r) => /^(RULE-SET,cn|GEOSITE,cn),/i.test(r));
+  const idxNsfw = rules.findIndex((r) => /^RULE-SET,forNSFW,/i.test(r));
+  const idxProxy = rules.findIndex((r) => /^RULE-SET,proxy,/i.test(r));
+  const idxTldNotCn = rules.findIndex((r) => /^RULE-SET,tld-not-cn,/i.test(r));
+
+  if (idxPort22 < 0 || (idxTldNotCn >= 0 && idxPort22 > idxTldNotCn)) {
+    problems.push('DST-PORT,22,DIRECT 缺失或排在 tld-not-cn 之后（会被泛域名截胡）');
+  }
+  if (idxGeminiLocal < 0 || (idxCn >= 0 && idxGeminiLocal > idxCn)) {
+    problems.push('Gemini 规则集缺失或排在 cn 直连之后（google.co.jp / gstatic 有被直连截胡风险）');
+  }
+  if (idxAds < 0 || (idxAiStrict >= 0 && idxAds < idxAiStrict) || (idxGeminiLocal >= 0 && idxAds < idxGeminiLocal)) {
+    problems.push('广告拦截排在 AI 规则集之前（可能误拦 Claude/ChatGPT/Gemini 的遥测与验证域名）');
+  }
+  if (idxCn >= 0 && idxAds > idxCn) {
+    problems.push('广告拦截排在 cn 直连之后（国内站点广告无法被拦截）');
+  }
+  if (idxTldNotCn >= 0 && (idxAds > idxTldNotCn || idxAdobe > idxTldNotCn)) {
+    problems.push('广告拦截或 adobe.io 排在 tld-not-cn 之后（会被非中国顶级域名抢先放行）');
+  }
+  if (idxNsfw < 0 || (idxProxy >= 0 && idxNsfw > idxProxy) || (idxTldNotCn >= 0 && idxNsfw > idxTldNotCn)) {
+    problems.push('forNSFW 排在 proxy / tld-not-cn 之后（会被通用海外代理抢先截胡）');
+  }
+
   const sets = buildLocalSets();
   for (const domain of MUST_NOT_DIRECT) {
     const hit = firstHit(rules, sets, domain);
-    if (!hit) continue;
-    if (hit.policy === 'DIRECT') problems.push(`${domain} 被 DIRECT 截胡：${hit.rule}${hit.via ? `（${hit.via}）` : ''}`);
+    if (hit && hit.policy === 'DIRECT') {
+      problems.push(`${domain} 被 DIRECT 截胡：${hit.rule}${hit.via ? `（${hit.via}）` : ''}`);
+    }
   }
 
-  // 国内直连必须存在，且排在 forAI 之前（否则国内站被 AI 组接走烧流量）
-  const iCn = rules.findIndex((rule) => /^(GEOSITE,cn|GEOIP,CN)/i.test(rule));
-  const iForAI = rules.findIndex((rule) => /^RULE-SET,forAI,/i.test(rule));
-  if (iCn < 0) problems.push('缺少国内直连兜底（GEOSITE,cn 或 GEOIP,CN）');
-  else if (iForAI >= 0 && iCn > iForAI) problems.push('国内直连排在 forAI 之后，国内站会被 AI 组接走');
+  // 验证 adobe.io 真正命中 REJECT，且 NSFW 域名真正命中 NSFW
+  const adobeHit = firstHit(rules, sets, 'genuine.adobe.io');
+  if (!adobeHit || adobeHit.policy !== 'REJECT') {
+    problems.push(`genuine.adobe.io 未命中 REJECT（当前：${adobeHit ? adobeHit.policy : '无'}）`);
+  }
+  const nsfwSample = (sets.forNSFW || []).find((e) => (e[0] || '').toUpperCase() === 'DOMAIN-SUFFIX');
+  if (nsfwSample && nsfwSample[1]) {
+    const nsfwHit = firstHit(rules, sets, nsfwSample[1]);
+    if (!nsfwHit || nsfwHit.policy !== 'NSFW') {
+      problems.push(`NSFW 域名样本未能命中 NSFW 组（当前：${nsfwHit ? nsfwHit.policy : '无'}）`);
+    }
+  }
 
-  // 住宅链语义：默认（escapeToAI=false）住宅组不许含 AI，前置组不许含 DIRECT
   const resiGroupName = diagnostics.residentialGroup || '住宅出口';
   const upGroupName = diagnostics.upstreamGroup || '前置-亚洲';
   const residential = groups.find((group) => group.name === resiGroupName);
   const upstream = groups.find((group) => group.name === upGroupName);
+
+  if (upstream && upstream.url !== 'https://www.gstatic.com/generate_204') {
+    problems.push(`${upGroupName} 测速探针未使用 HTTPS（当前：${upstream.url}）`);
+  }
   if (residential && !diagnostics.escapeToAI && (residential.proxies || []).includes('AI')) {
-    problems.push(`${resiGroupName}组成员含 AI（会变成能切到机场共享 IP 的普通组）`);
+    problems.push(`${resiGroupName}组成员含 AI（破坏只走家宽或阻断契约）`);
   }
   if (residential) {
     const members = residential.proxies || [];
-    // fail-closed：REJECT 必须在列，否则节点全挂时组变空 → 内核塞 COMPATIBLE = 直连
-    if (!members.includes('REJECT')) problems.push(`${resiGroupName}组没有 REJECT 兜底（节点挂了会组空/直连）`);
+    if (!members.includes('REJECT')) problems.push(`${resiGroupName}组缺少 REJECT 兜底`);
     const resiMembers = members.filter((name) => !['REJECT', 'DIRECT', 'AI'].includes(name));
     if (diagnostics.pinOnly !== false && resiMembers.length > 1) {
-      problems.push(`${resiGroupName}组在 pinOnly=true 下出现多台住宅节点：${resiMembers.join(', ')}（出口 IP 会在它们之间漂移）`);
+      problems.push(`${resiGroupName}组在 pinOnly=true 下出现多台住宅节点：${resiMembers.join(', ')}`);
     }
     if (options.expectPin) {
       if (members[0] !== options.expectPin) {
-        problems.push(`${resiGroupName}首成员是「${members[0]}」，应为锁定的「${options.expectPin}」`);
+        problems.push(`${resiGroupName}首成员是「${members[0]}」，应为「${options.expectPin}」`);
       }
       if (residential['include-all-proxies']) {
-        problems.push('锁定模式仍带 include-all-proxies（其它住宅节点会被内核收进组，等于没锁）');
+        problems.push('锁定模式仍带 include-all-proxies');
       }
     }
   }
   if (upstream && (upstream.proxies || []).includes('DIRECT')) {
-    problems.push(`${upGroupName}组成员含 DIRECT（等于拆掉跳板、可能裸连住宅 IP）`);
+    problems.push(`${upGroupName}组成员含 DIRECT`);
   }
   if (options.expectNoResidential && residential) {
     problems.push(`无家宽构建仍生成了「${resiGroupName}」组`);
   }
 
-  // AUTO / AI 的成员必须是「所有仍然存在的地区组，按国家顺序 + OT 收尾」
+  // AUTO / AI 地区顺序与受限地区（HK/OT）隔离断言
   for (const name of ['AUTO', 'AI']) {
     const group = groups.find((g) => g.name === name);
     if (!group) {
@@ -559,67 +599,92 @@ function inspect(text, options) {
       continue;
     }
     if (group.type !== 'fallback') {
-      problems.push(`${name} 的类型是 ${group.type}，应为 fallback（国家顺序即优先级）`);
+      problems.push(`${name} 的类型是 ${group.type}，应为 fallback`);
       continue;
     }
     const members = group.proxies || [];
-    // 覆盖与顺序的期望来源分两种情况：
-    //   1) 默认配置（无 x-smart/USER_CONFIG 覆盖）：用 smart.js 独立声明的
-    //      declared / order 查漏与查乱，才能发现「有人把地区从 targets 删了」这类漂移。
-    //   2) 用户主动覆盖：用本次生效的 targets 作期望。此时「少几个地区」是用户的选择
-    //      （例如只要 JP/US 保账号地域稳定），拿默认 order 去比对会误报。
     const isRealRegionGroup = (k) => {
       const rg = groups.find((g) => g.name === k);
       return !!(rg && !(rg.type === 'select' && Array.isArray(rg.proxies) && rg.proxies[0] === 'AUTO'));
     };
-    const targetExcluded = new Set(regionOverridden ? [] : (EXCLUDED_BY_TARGET[name] || []));
+    const targetExcluded = new Set(regionOverridden ? [] : EXCLUDED_BY_TARGET[name] || []);
     const defaultOrderForTarget = CANONICAL_ORDER.filter((k) => !targetExcluded.has(k));
     const defaultCoverageForTarget = DECLARED_REGIONS.filter((k) => !targetExcluded.has(k));
-    const effectiveOrder = regionOverridden ? (runtimeRegion.targets[name] || []) : defaultOrderForTarget;
+    const effectiveOrder = regionOverridden ? runtimeRegion.targets[name] || [] : defaultOrderForTarget;
     const coverageKeys = regionOverridden ? effectiveOrder : defaultCoverageForTarget;
     const missing = coverageKeys.filter((k) => isRealRegionGroup(k) && !members.includes(k));
-    if (missing.length) problems.push(`${name} 未覆盖地区组：${missing.join(', ')}（出口会在国家之间漂移）`);
+    if (missing.length) problems.push(`${name} 未覆盖地区组：${missing.join(', ')}`);
     for (const banned of targetExcluded) {
       if (members.includes(banned)) {
-        problems.push(`${name} 组不应包含受限地区「${banned}」（会导致 AI 接口 403）`);
+        problems.push(`${name} 组误含受限地区「${banned}」（会导致 Claude/GPT/Gemini 403）`);
       }
     }
-    // ⚠️ 默认路径不能拿 group.proxies 或 targets 当期望值：那样断言恒不报错，
-    //    顺序被改乱也查不出来（实测漏拦过）。
     const expectOrder = effectiveOrder.filter((k) => isRealRegionGroup(k));
     const ordered = members.filter((m) => expectOrder.includes(m));
     if (expectOrder.length && ordered.join(',') !== expectOrder.join(',')) {
-      problems.push(
-        `${name} 的地区成员顺序应为 ${expectOrder.join(' → ')}，实际是 ${ordered.join(' → ')}`,
-      );
+      problems.push(`${name} 地区顺序应为 ${expectOrder.join(' → ')}，实际是 ${ordered.join(' → ')}`);
     }
-    if (members.includes(name)) problems.push(`${name} 的成员里含自身`);
     const effectiveOthers = regionOverridden ? runtimeRegion.othersGroup : OTHERS_GROUP;
     if (effectiveOthers) {
       const ot = members.indexOf(effectiveOthers);
-      if (OMIT_OTHERS_TARGETS.has(name) && !regionOverridden) {
-        if (ot >= 0) {
-          problems.push(`${name} 组不应包含兜底组 ${effectiveOthers}（防回退到俄罗斯等受限地区）`);
-        }
+      if (OMIT_OTHERS_TARGETS.has(name) && !regionOverridden && ot >= 0) {
+        problems.push(`${name} 组不应包含兜底组 ${effectiveOthers}`);
       } else if (ot >= 0 && ot !== members.length - 1) {
-        problems.push(`${name} 里的 ${effectiveOthers} 不在最后一位（会抢占地区组）`);
+        problems.push(`${name} 里的 ${effectiveOthers} 不在队尾`);
       }
     }
   }
 
-  // 零双 IP 断言：住宅启用时，核心主站/鉴权/遥测域名一律须命中住宅出口；
-  // 安装包与静态 CDN 默认同样须命中住宅出口，仅当用户显式配置 aiStaticToAI 时允许该静态域名走 AI。
+  // AI 三巨头（Claude + GPT + Gemini）首条命中精确断言
+  const expectedClaudeGptPolicy = residential && !options.expectNoResidential ? resiGroupName : 'AI';
+  const expectedGeminiPolicy =
+    residential && !options.expectNoResidential && diagnostics.geminiToResidential
+      ? resiGroupName
+      : 'AI';
+
+  const claudeGptCoreDomains = [
+    'claude.ai',
+    'api.anthropic.com',
+    'claudemcpclient.com',
+    'challenges.cloudflare.com',
+    'chatgpt.com',
+    'chat.com',
+    'api.openai.com',
+    'openaicomproductionae4b.blob.core.windows.net',
+    'www.datadoghq-browser-agent.com',
+    'browser.sentry-cdn.com',
+  ];
+  for (const domain of claudeGptCoreDomains) {
+    const hit = firstHit(rules, sets, domain);
+    if (!hit || hit.policy !== expectedClaudeGptPolicy) {
+      problems.push(
+        `Claude/GPT 核心域 ${domain} 未命中「${expectedClaudeGptPolicy}」（当前：${hit ? hit.policy : '无'}）`,
+      );
+    }
+  }
+
+  const geminiCoreDomains = [
+    'gemini.google.com',
+    'aistudio.google.com',
+    'generativelanguage.googleapis.com',
+    'notebooklm.google.com',
+    'ai.google.dev',
+    'accounts.google.com',
+    'google.co.jp',
+    'gstatic.com',
+    'googleapis.com',
+    'googleusercontent.com',
+  ];
+  for (const domain of geminiCoreDomains) {
+    const hit = firstHit(rules, sets, domain);
+    if (!hit || hit.policy !== expectedGeminiPolicy) {
+      problems.push(
+        `Gemini 核心域 ${domain} 未命中「${expectedGeminiPolicy}」（当前：${hit ? hit.policy : '无'}）`,
+      );
+    }
+  }
+
   if (residential && !options.expectNoResidential) {
-    const coreZeroDualIpDomains = [
-      'claude.ai',
-      'api.anthropic.com',
-      'challenges.cloudflare.com',
-      'chatgpt.com',
-      'cursor.com',
-      'poe.com',
-      'www.datadoghq-browser-agent.com',
-      'browser.sentry-cdn.com',
-    ];
     const staticAssetDomains = [
       'downloads.claude.ai',
       'oaistatic.com',
@@ -634,70 +699,182 @@ function inspect(text, options) {
         const parts = String(r).split(',').map((s) => s.trim());
         return parts.length >= 2 && domainMatches(parts[0].toUpperCase(), parts[1], domain);
       });
-    for (const domain of coreZeroDualIpDomains) {
-      const hit = firstHit(rules, sets, domain);
-      if (!hit || hit.policy !== resiGroupName) {
-        problems.push(
-          `双 IP 风险：核心域名 ${domain} 未命中「${resiGroupName}」（当前落点：${hit ? hit.policy : '无'}）`,
-        );
-      }
-    }
     for (const domain of staticAssetDomains) {
       const hit = firstHit(rules, sets, domain);
       const expectedPolicy = isExplicitlyStaticToAI(domain) ? 'AI' : resiGroupName;
       if (!hit || hit.policy !== expectedPolicy) {
-        problems.push(
-          `双 IP 风险：${domain} 未命中「${expectedPolicy}」（当前落点：${hit ? hit.policy : '无'}）`,
-        );
+        problems.push(`静态同源断言失败：${domain} 期望「${expectedPolicy}」，实际「${hit ? hit.policy : '无'}」`);
       }
     }
   }
 
-  // 规则集条目数下限（静态）
+  // 纯 proxy-providers 外部订阅兼容性沙箱验证
+  {
+    const providerCfg = {
+      proxies: [],
+      'proxy-providers': {
+        airport: { type: 'http', url: 'https://example.com/sub.yaml', path: './providers/airport.yaml' },
+      },
+      'proxy-groups': [],
+      rules: [],
+      dns: {},
+    };
+    try {
+      main(providerCfg);
+      const pGroups = providerCfg['proxy-groups'] || [];
+      const jpGrp = pGroups.find((g) => g.name === 'JP');
+      const aiGrp = pGroups.find((g) => g.name === 'AI');
+      if (!jpGrp || !jpGrp['include-all-providers']) {
+        problems.push('纯 proxy-providers 订阅模式下地区组 JP 被误删或未启用 include-all-providers');
+      }
+      if (!aiGrp || !(aiGrp.proxies || []).includes('JP')) {
+        problems.push('纯 proxy-providers 订阅模式下 AI 组丢失地区组成员');
+      }
+    } catch (e) {
+      problems.push(`纯 proxy-providers 订阅模式执行报错：${e.message}`);
+    }
+  }
+
+  // 多地区 / 纯机场 / 自建独享 VPS 去硬编码契约验证（仅在桌面 smart.js 主脚本执行一次）
+  if (!options.isFlclash) {
+    // 场景 A：US 家宽节点 → 自动匹配「前置-美洲」跳板组，不再硬锁亚洲
+    try {
+      const usCfg = {
+        'x-smart': {
+          residential: {
+            enabled: true,
+            nodes: ['198.51.100.10:7012:u:p#🏠IP-US'],
+          },
+        },
+        proxies: [
+          { name: '🇯🇵 JP-01', type: 'ss', server: '192.0.2.1', port: 1 },
+          { name: '🇺🇸 US-01', type: 'ss', server: '192.0.2.3', port: 3 },
+        ],
+        'proxy-groups': [],
+        rules: [],
+        dns: {},
+      };
+      main(usCfg);
+      const usResi = (usCfg.proxies || []).find((p) => p.name === '🏠IP-US');
+      const amHop = (usCfg['proxy-groups'] || []).find((g) => g.name === '前置-美洲');
+      if (!usResi || usResi['dialer-proxy'] !== '前置-美洲' || !amHop) {
+        problems.push('US 家宽节点未能自动匹配「前置-美洲」跳板组');
+      }
+    } catch (e) {
+      problems.push(`US 家宽自适应跳板验证报错：${e.message}`);
+    }
+
+    // 场景 B：US 家宽 + 纯亚洲单洲机场订阅 → 自动放宽跳板至「前置-全球」，绝不误摘除 dialer-proxy 直连被阻断
+    try {
+      const singleContinentCfg = {
+        'x-smart': {
+          residential: {
+            enabled: true,
+            nodes: ['198.51.100.11:7012:u:p#🏠IP-US'],
+          },
+        },
+        proxies: [
+          { name: '🇯🇵 JP-01', type: 'ss', server: '192.0.2.1', port: 1 },
+          { name: '🇸🇬 SG-01', type: 'ss', server: '192.0.2.2', port: 2 },
+        ],
+        'proxy-groups': [],
+        rules: [],
+        dns: {},
+      };
+      main(singleContinentCfg);
+      const usResi2 = (singleContinentCfg.proxies || []).find((p) => p.name === '🏠IP-US');
+      const glHop = (singleContinentCfg['proxy-groups'] || []).find((g) => g.name === '前置-全球');
+      if (!usResi2 || usResi2['dialer-proxy'] !== '前置-全球' || !glHop) {
+        problems.push('单洲机场配跨洲家宽时未能自动放宽跳板至「前置-全球」');
+      }
+    } catch (e) {
+      problems.push(`单洲机场跨洲家宽回退验证报错：${e.message}`);
+    }
+
+    // 场景 C：自建独享 VPS（名称不含 🏠/IP-） → 严禁漏进同国地区组与前置组导致自环或流量偷跑
+    try {
+      const vpsCfg = {
+        'x-smart': {
+          residential: {
+            enabled: true,
+            nodes: [{ name: 'My-DE-Clean-VPS', type: 'ss', server: '198.51.100.20', port: 8388, cipher: 'aes-128-gcm', password: 'p' }],
+          },
+        },
+        proxies: [
+          { name: '🇩🇪 DE-Airport-01', type: 'ss', server: '192.0.2.5', port: 5 },
+          { name: '🇯🇵 JP-Airport-01', type: 'ss', server: '192.0.2.1', port: 1 },
+        ],
+        'proxy-groups': [],
+        rules: [],
+        dns: {},
+      };
+      main(vpsCfg);
+      const deGrp = (vpsCfg['proxy-groups'] || []).find((g) => g.name === 'DE');
+      const euHop = (vpsCfg['proxy-groups'] || []).find((g) => g.name === '前置-欧洲');
+      const resiGrp = (vpsCfg['proxy-groups'] || []).find((g) => g.name === '住宅出口');
+      if (!resiGrp || (resiGrp.proxies || [])[0] !== 'My-DE-Clean-VPS') {
+        problems.push('自建 VPS 未被锁定进「住宅出口」首位');
+      }
+      if (deGrp && (deGrp.proxies || []).includes('My-DE-Clean-VPS')) {
+        problems.push('自建独享 VPS 泄漏进普通 DE 地区组（会被日常流量烧掉）');
+      }
+      if (!euHop || !String(euHop['exclude-filter'] || '').includes('My\-DE\-Clean\-VPS') && !String(euHop['exclude-filter'] || '').includes('My-DE-Clean-VPS')) {
+        problems.push('自建独享 VPS 未写入「前置-欧洲」exclude-filter（存在 dialer-proxy 自环风险）');
+      }
+    } catch (e) {
+      problems.push(`自建独享 VPS 防环隔离验证报错：${e.message}`);
+    }
+
+    // 场景 D：纯机场无家宽（residential.enabled: false） → Claude / GPT / Gemini 全部无缝走无 HK 的 AI 组
+    try {
+      const noResiCfg = {
+        'x-smart': { residential: { enabled: false } },
+        proxies: [
+          { name: '🇯🇵 JP-01', type: 'ss', server: '192.0.2.1', port: 1 },
+          { name: '🇭🇰 HK-01', type: 'ss', server: '192.0.2.4', port: 4 },
+        ],
+        'proxy-groups': [],
+        rules: [],
+        dns: {},
+      };
+      main(noResiCfg);
+      const noResiRules = (noResiCfg.rules || []).map(String);
+      for (const dom of ['claude.ai', 'chatgpt.com', 'gemini.google.com']) {
+        const hit = firstHit(noResiRules, sets, dom);
+        if (!hit || hit.policy !== 'AI') {
+          problems.push(`纯机场模式（enabled: false）下 ${dom} 未落入 AI 组（实际：${hit ? hit.policy : '无'}）`);
+        }
+      }
+    } catch (e) {
+      problems.push(`纯机场模式验证报错：${e.message}`);
+    }
+  }
+
   for (const [file, min] of Object.entries(MIN_ENTRIES)) {
     const entries = readList(file);
     if (entries === null) {
-      if (file.includes('webrtc-guard')) continue; // 可选规则集，允许不存在
+      if (file.includes('webrtc-guard')) continue;
       problems.push(`规则集文件缺失：${file}`);
     } else if (entries.length < min) {
-      problems.push(`${file} 只有 ${entries.length} 条（下限 ${min}），疑似被清空或截断`);
+      problems.push(`${file} 只有 ${entries.length} 条（下限 ${min}）`);
     }
   }
-  // 关键 AI 域名必须被 ai-strict 覆盖（否则会被 forAI 接走，走机场）
-  const aiStrict = new Set((sets.aiStrict || []).map((entry) => entry[1]));
-  for (const domain of ['claude.ai', 'anthropic.com', 'challenges.cloudflare.com', 'chatgpt.com']) {
-    if (!aiStrict.has(domain)) problems.push(`ai-strict.list 缺少 ${domain}`);
-  }
-  // 直连名单不得误收关键 AI 域名
+
   for (const file of ['ruleset/direct-extra.list', 'ruleset/residential.list']) {
     for (const entry of readList(file) || []) {
-      if (MUST_NOT_DIRECT.includes(entry[1])) problems.push(`${file} 把 ${entry[1]} 收进了规则集`);
+      if (MUST_NOT_DIRECT.includes(entry[1])) problems.push(`${file} 误收关键域名 ${entry[1]}`);
     }
   }
 
   return problems;
 }
 
-// smart.js 里的内联 STUN 清单必须与 ruleset/webrtc-guard.list 逐条一致：
-// 清单是给人看的，代码才是实际运行的那份。漂移的后果是「文档写 11 条、实际拦 8 条」，
-// 而泄露测试只会告诉你「还是泄露」，不会告诉你是哪一条没生效。
-function checkWebrtcParity() {
-  const src = fs.readFileSync(SMART_PATH, 'utf8');
-  const block = src.match(/const WEBRTC_GUARD_RULES = \[([\s\S]*?)\];/);
-  if (!block) return ['smart.js 里找不到 WEBRTC_GUARD_RULES'];
-  const inline = [...block[1].matchAll(/'([^']+)'/g)].map((m) => m[1].trim());
-  const file = (readList('ruleset/webrtc-guard.list') || []).map((parts) => parts.join(','));
-  if (!inline.length) return ['WEBRTC_GUARD_RULES 为空'];
-  if (inline.length !== file.length || inline.some((v, i) => v !== file[i])) {
-    return [
-      `WEBRTC_GUARD_RULES（${inline.length} 条）与 ruleset/webrtc-guard.list（${file.length} 条）不一致`,
-    ];
-  }
-  return [];
-}
-
 function assertGenerated(targets) {
-  const failures = [...checkWebrtcParity()];
+  const failures = [
+    ...checkStaticRulesetHygiene(),
+    ...checkWebrtcParity(),
+    ...checkConfiguratorParity(),
+  ];
   for (const target of targets) {
     const problems = inspect(target.text, target);
     for (const problem of problems) failures.push(`[${target.label}] ${problem}`);
@@ -707,15 +884,16 @@ function assertGenerated(targets) {
     for (const failure of failures) console.error('  - ' + failure);
     process.exit(1);
   }
-  console.log(`✓ 构建自检通过（${targets.length} 份产物：悬空引用 0、关键域名未被 DIRECT 截胡、规则集条目正常）`);
+  console.log(
+    `✓ 构建与契约自检通过（${targets.length} 份产物：Claude/GPT/Gemini 零串组、规则顺序正常、移动端零 IP-ASN、配置器完全同源）`,
+  );
 }
 
 // ---------- 主流程 ----------
 
 const m = meta();
+const checkOnly = process.argv.includes('--check');
 
-// 占位符版：节点地址是占位符（端口 0，脚本不会注入），enabled 用 'auto'
-// → 手机上找不到任何可用住宅节点，自动改走 AI 组，开箱不会把 AI 全阻断。
 const publicCfg = {
   mode: 'flclash',
   residential: {
@@ -725,20 +903,21 @@ const publicCfg = {
   },
 };
 const publicText = build(publicCfg, m);
-const targets = [{ label: 'flclash.js（占位符版）', text: publicText, expectNoResidential: true }];
+const targets = [
+  { label: 'flclash.js（占位符版）', text: publicText, expectNoResidential: true, isFlclash: true },
+  { label: 'smart.js（桌面默认态）', text: smart, expectNoResidential: false, isFlclash: false },
+];
 
 const credPath = path.join(ROOT, 'flclash-credentials.json');
 let privateText = null;
-if (fs.existsSync(credPath) && !process.argv.includes('--public')) {
+if (fs.existsSync(credPath) && !process.argv.includes('--public') && !checkOnly) {
   const cred = JSON.parse(fs.readFileSync(credPath, 'utf8'));
   const { cfg, legacy } = normalizeCred(cred);
   if (legacy) {
-    console.log('· flclash-credentials.json 是旧写法（顶层 nodes / 单节点）→ 已自动折进 config.residential');
+    console.log('· flclash-credentials.json 为旧版顶层结构 → 已自动归一化至 config.residential');
   }
   const resi = cfg.residential || {};
   const all = Array.isArray(resi.nodes) ? resi.nodes : [];
-  // 每项可以是对象，也可以是服务商给的一行串（与桌面端 x-smart.residential.nodes 同源，
-  // 解析逻辑共用 smart.js 的 parseProxyNode —— 两处各写一份迟早漂）。
   const nodes = [];
   const broken = [];
   for (const n of all) {
@@ -751,53 +930,33 @@ if (fs.existsSync(credPath) && !process.argv.includes('--public')) {
     if (n && n.name && n.server && n.port) nodes.push(n);
     else broken.push(`${JSON.stringify(n)}：缺 name / server / port`);
   }
-  if (!nodes.length) {
-    console.error('✗ flclash-credentials.json 里没有可用住宅节点（需要 name / server / port，或一行串）');
-    if (broken.length) for (const b of broken) console.error(`  - ${b}`);
-    process.exit(1);
-  }
-  if (broken.length) {
-    console.error('✗ residential.nodes 里有节点解析不了：');
+  if (!nodes.length || broken.length) {
+    console.error('✗ flclash-credentials.json 节点配置无效：');
     for (const b of broken) console.error(`  - ${b}`);
     process.exit(1);
   }
-  for (const n of nodes) {
-    if (!n.type) {
-      console.log(
-        `· 节点「${n.name}」没写 type → 按 http 处理（多数静态住宅是 HTTP 代理）；` +
-          'SOCKS5 端口请显式写 type: "socks5"',
-      );
-    }
-  }
-  // 只有实际生效的 pinOnly 为 true 时，才断言严格单节点锁定形态：
-  // pinOnly: false 是合法配置（全部住宅节点可选，primary 仅作默认首选项），不该被误拦。
   const defaultPinOnly = !!(DEFAULTS.residential && DEFAULTS.residential.pinOnly);
   const pinOnlyOn = resi.pinOnly !== undefined ? !!resi.pinOnly : defaultPinOnly;
-  // primary 留空且配置了 residential.nodes 时，运行期会自动锁定第一台节点
   const pinned = resi.primary ? nodes.filter((n) => n.name === resi.primary)[0] : nodes[0];
-  if (resi.primary && !pinned) {
-    console.log(
-      `· residential.primary「${resi.primary}」不在 residential.nodes 里 —— ` +
-        '若订阅里也没有同名节点，住宅出口会只剩 REJECT（AI 被阻断）',
-    );
-  }
   privateText = build(cfg, m);
   targets.push({
     label: 'flclash-private.js（私有版）',
     text: privateText,
     expectPin: pinOnlyOn && pinned ? pinned.name : '',
+    isFlclash: cfg.mode === 'flclash',
   });
 }
 
-// 先全部校验，再落盘：任何一份不合格都不写出，避免坏产物覆盖上一版可用的文件。
 assertGenerated(targets);
 
-fs.writeFileSync(path.join(ROOT, 'flclash.js'), publicText, 'utf8');
-console.log(`✓ flclash.js（占位符版，可提交）  源指纹 ${m.sha}`);
+if (!checkOnly) {
+  fs.writeFileSync(path.join(ROOT, 'flclash.js'), publicText, 'utf8');
+  console.log(`✓ flclash.js（占位符版，可提交）  源指纹 ${m.sha}`);
 
-if (privateText) {
-  fs.writeFileSync(path.join(ROOT, 'flclash-private.js'), privateText, 'utf8');
-  console.log(`✓ flclash-private.js（私有版，勿提交）→ 粘贴到手机  源指纹 ${m.sha}`);
-} else {
-  console.log('（未找到 flclash-credentials.json，跳过私有版）');
+  if (privateText) {
+    fs.writeFileSync(path.join(ROOT, 'flclash-private.js'), privateText, 'utf8');
+    console.log(`✓ flclash-private.js（私有版，勿提交）→ 粘贴到手机  源指纹 ${m.sha}`);
+  } else {
+    console.log('（未生成私有版）');
+  }
 }

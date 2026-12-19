@@ -1,24 +1,19 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
- * check-groups —— 在把配置交给内核之前，先找出会让它整份拒载的结构问题
+ * check-groups —— 在把配置交给内核之前，先找出会让它整份拒载的结构问题（组环 / 悬空引用 / 空组）
  *
- * 内核的硬错误里最难看懂的一类：
- *   loop is detected in ProxyGroup, please check following ProxyGroups: [AUTO US]
- *   proxy [X] not found
- * 客户端只把这句话弹成「添加配置失败」，既不说是哪条边闭的环，也不说是哪条规则指的。
- *
- * 用法：
- *   bun scripts/check-groups.ts --config <合成后的 yaml>    # 直接查现成配置
- *   bun scripts/check-groups.ts --profile <订阅原文 yaml>   # 先过一遍 smart.js 再查
- *   bun scripts/check-groups.ts --profile <订阅> --json     # 给脚本用
- *
- * 退出码：0 = 没问题；1 = 有硬错误（内核会拒载）；2 = 只有告警。
- * 只读本地文件，不联网。
+ * 用法（Node 22+ 与 Bun 均原生支持）：
+ *   node --experimental-strip-types scripts/check-groups.ts --config <合成后的 yaml>
+ *   node --experimental-strip-types scripts/check-groups.ts --profile <订阅原文 yaml> [--json] [--quiet]
+ *   bun scripts/check-groups.ts --profile <订阅原文 yaml>
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseYaml } from "./lib-yaml.ts";
 
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BUILTIN = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"]);
 
 type Group = {
@@ -35,7 +30,7 @@ type Group = {
 function usage(): never {
   console.error(
     [
-      "用法: bun scripts/check-groups.ts --config <yaml> | --profile <yaml> [--json] [--quiet]",
+      "用法: node --experimental-strip-types scripts/check-groups.ts --config <yaml> | --profile <yaml> [--json] [--quiet]",
       "  --config   已经是合成后的配置（含 override 结果）",
       "  --profile  订阅原文，先跑一遍 smart.js 再检查",
       "  --json     输出机器可读结果",
@@ -46,7 +41,7 @@ function usage(): never {
 }
 
 function loadSmart(overridePath?: string): (cfg: any) => any {
-  const file = overridePath ?? path.join(import.meta.dir, "..", "smart.js");
+  const file = overridePath ?? path.join(SCRIPT_DIR, "..", "smart.js");
   const src = fs.readFileSync(file, "utf8");
   const mod: any = { exports: {} };
   const quietConsole = { log: () => {}, warn: () => {}, error: () => {}, info: () => {} };
@@ -55,7 +50,6 @@ function loadSmart(overridePath?: string): (cfg: any) => any {
   return mod.exports;
 }
 
-/** 环：只算「组引用了组」的边；节点、内置策略、provider 都不算 */
 function findLoops(groups: Group[]) {
   const names = new Set(groups.map((g) => g.name));
   const adj = new Map<string, string[]>();
@@ -111,7 +105,6 @@ function analyse(cfg: any): Report {
   for (const r of rules) {
     const parts = String(r).split(",").map((s) => s.trim());
     if (parts.length < 2) continue;
-    // 最后一个非 no-resolve 字段是目标（MATCH,X / RULE-SET,name,X / GEOIP,cn,X）
     let target = "";
     for (let i = parts.length - 1; i >= 1; i--) {
       if (parts[i] && parts[i].toLowerCase() !== "no-resolve") {
@@ -148,7 +141,7 @@ function main() {
 
   let cfg: any;
   if (profile) {
-    cfg = structuredClone(Bun.YAML.parse(fs.readFileSync(profile, "utf8")));
+    cfg = structuredClone(parseYaml(fs.readFileSync(profile, "utf8")));
     const mainFn = loadSmart(override);
     try {
       cfg = mainFn(cfg);
@@ -157,7 +150,7 @@ function main() {
       process.exit(1);
     }
   } else {
-    cfg = Bun.YAML.parse(fs.readFileSync(config!, "utf8"));
+    cfg = parseYaml(fs.readFileSync(config!, "utf8"));
   }
 
   const r = analyse(cfg);
@@ -166,9 +159,14 @@ function main() {
   if (quiet) {
     console.log(
       hard
-        ? `❌ ${[r.loops.length && `${r.loops.length} 处环`, r.dangling.length && `${r.dangling.length} 处悬空`,
-            r.empty.length && `${r.empty.length} 个空组`, r.unknownRuleTargets.length && `${r.unknownRuleTargets.length} 个未知策略`]
-            .filter(Boolean).join("，")}`
+        ? `❌ ${[
+            r.loops.length && `${r.loops.length} 处环`,
+            r.dangling.length && `${r.dangling.length} 处悬空`,
+            r.empty.length && `${r.empty.length} 个空组`,
+            r.unknownRuleTargets.length && `${r.unknownRuleTargets.length} 个未知策略`,
+          ]
+            .filter(Boolean)
+            .join("，")}`
         : `✅ ${r.nodes} 节点 / ${r.groups} 组：结构检查通过`,
     );
     process.exit(hard ? 1 : 0);

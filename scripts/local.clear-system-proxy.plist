@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS LaunchAgent 模板：每 30 秒自动检测并关闭死掉的系统代理端口残留（保留在用代理）。
+  安装方式（自动填入当前用户与仓库绝对路径，不向公开仓库写入私人用户名）：
+    sed "s|__REPO_ROOT__|$(pwd)|g" scripts/local.clear-system-proxy.plist > ~/Library/LaunchAgents/local.clear-system-proxy.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.clear-system-proxy.plist
+-->
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -8,15 +14,15 @@
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>/Users/bing/.local/share/mise/installs/bun/latest/bin/bun /Users/bing/xdw/easy_proxy_rules/scripts/clear-system-proxy.ts</string>
+        <string>PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/share/mise/shims:$PATH" node --experimental-strip-types "__REPO_ROOT__/scripts/clear-system-proxy.ts"</string>
     </array>
     <key>StartInterval</key>
     <integer>30</integer>
     <key>RunAtLoad</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/Users/bing/Library/Logs/clear-system-proxy.log</string>
+    <string>/tmp/clear-system-proxy.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/bing/Library/Logs/clear-system-proxy.err.log</string>
+    <string>/tmp/clear-system-proxy.err.log</string>
 </dict>
 </plist>

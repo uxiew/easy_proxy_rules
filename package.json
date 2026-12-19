@@ -1,0 +1,18 @@
+{
+  "name": "easy-proxy-rules",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Mihomo / Clash Party / FlClash smart routing engine with first-class Claude, GPT, and Gemini residential/same-origin protection",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "build": "node build-flclash.js",
+    "build:public": "node build-flclash.js --public",
+    "check": "node build-flclash.js --check && node --experimental-strip-types scripts/check-artifact-sync.ts",
+    "scan": "node scripts/scan-sensitive.mjs --all",
+    "sync-sensitive": "node scripts/sync-sensitive.mjs",
+    "sync:sensitive": "node scripts/sync-sensitive.mjs",
+    "test": "node build-flclash.js --check && node --experimental-strip-types scripts/check-artifact-sync.ts && zsh claude-guard/selftest.zsh"
+  }
+}

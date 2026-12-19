@@ -24,7 +24,16 @@
 FlClash 没有覆写链（不能 script + YAML 叠加），所以用构建脚本把「配置 + smart.js 全文」  
 拼成单文件，组/规则和 Clash Party 完全一致（AUTO/AI/前置-亚洲/住宅出口/AI 走住宅/国内直连/占位节点清洗）。
 
-生成与安装：
+生成与安装（任选一种方式）：
+
+### 方式一：浏览器可视化一键合成（免装 Node.js，推荐快速上手）
+
+1. 打开在线 [**smart.js 可视化配置器**](https://uxiew.github.io/easy_proxy_rules/) 或本地 [`tools/smart-configurator.html`](../tools/smart-configurator.html)（电脑配好后也可点顶部「二维码导入」生成 `#cfg=` 同步码，手机扫码直接恢复整套参数）；
+2. 预设选「**手机端 FlClash 单文件**」（或将运行平台切为 `flclash`），粘贴家宽节点串并核对右侧联动诊断无误；
+3. 在导出面板切换到「**单文件完整覆写 (.js)**」（或在「连接本地 Clash」弹窗底部点下载单文件 `.js`），直接复制或下载 `flclash-private.js`；
+4. FlClash → 工具 → 覆写 → 新建 → 类型「脚本」→ 粘贴并对订阅启用，开启 TUN。
+
+### 方式二：本地命令行构建（带 `vm` 首条命中模拟与构建期全量自检）
 
 1. 配置写进 `flclash-credentials.json`（`.gitignore` 已排除）—— 键名与桌面端 `x-smart`
    **完全一样**，住宅节点就是 `residential.nodes`，没有第二套凭据格式：
@@ -34,17 +43,16 @@ FlClash 没有覆写链（不能 script + YAML 叠加），所以用构建脚本
      "config": {
        "mode": "flclash",
        "residential": {
-         "primary": "🏠 住宅-JP",
+         "enabled": true,
          "nodes": [
-           { "name": "🏠 住宅-JP", "type": "http", "server": "...", "port": 7012, "username": "...", "password": "..." },
-           "gw.nobleproxy.com:12345:user:pass#🏠US-Noble"
-         ],
-         "prefer": "JP"
-       },
-       "narrowTun": { "enabled": false }
+           "203.0.113.10:7012:user:pass#🏠IP-US",
+           { "name": "🏠IP-SG", "type": "socks5", "server": "198.51.100.20", "port": 1080, "username": "...", "password": "..." }
+         ]
+       }
      }
    }
    ```
+   （若无家宽/独享节点，只需填 `"residential": { "enabled": false }` 即可生成纯机场版 FlClash 覆写脚本。）
 
    `nodes` 的每一项既可以是对象，也可以直接是服务商给的一行串 —— 与桌面端
    `x-smart.residential.nodes` **完全同源**：运行期用 `smart.js` 的 `parseProxyNode` 解析，
@@ -230,7 +238,7 @@ curl -s -m 20 -x http://127.0.0.1:7890 -o /dev/null -w "%{http_code}\n" https://
 
 订阅自带规则往往把 `github.com`/`x.com` 路由到订阅自己的策略组（如某订阅自带组），
 该组的「自动选择」依赖订阅给的成员列表——订阅侧一坏（比如 url-test 选中
-占位节点）手机就跟着全挂。全量重建后这些域名走 `forGlobal/github → AUTO`（真节点，
+占位节点）手机就跟着全挂。全量重建后这些域名走 `proxy`（`geolocation-!cn.mrs`）与 `github.mrs → AUTO`（真节点，
 占位节点已剔），和电脑端行为一致。
 
 
@@ -239,7 +247,7 @@ curl -s -m 20 -x http://127.0.0.1:7890 -o /dev/null -w "%{http_code}\n" https://
 **手机上代理页看不到「GLOBAL / 全局」组，是正常的。** `GLOBAL` 是内核自建的策略组，  
 不是配置里的组；FlClash 把「全局」做成一个模式开关，规则模式下不渲染它。  
 手机上看到的 `住宅出口 / 前置-亚洲 / AUTO / AI / …` 就是全部，不缺东西。  
-另注意 `forGlobal` 是**规则集名**（走 `AUTO`），和 `GLOBAL` 组无关，见 [坑 17](troubleshooting.md)。
+另注意规则集名称（如 `proxy` 或旧版 `forGlobal`）走的是 `AUTO` 组，和内核自建 `GLOBAL` 组无关，见 [坑 17](troubleshooting.md)。
 
 
 ## 附：为什么不用 v2rayNG

@@ -1,7 +1,7 @@
 # https://clashparty.org/docs/guide/override/yaml
 #
 # x-smart 模板：覆盖 smart.js 第 0 部分的所有配置，不用改脚本本身。
-# 图形化配置工具：直接用浏览器打开 tools/smart-configurator.html 即可可视化导出。
+# 图形化配置工具：在线访问 https://uxiew.github.io/easy_proxy_rules/ 或打开本地 tools/smart-configurator.html 即可可视化导出。
 # 完整键表与依赖联动说明：docs/custom-config.md
 #
 # 用法：
@@ -14,55 +14,50 @@
 # ⚠️ 未知键、类型不对、枚举拼错或跨项依赖冲突都会在日志输出 [配置覆写] / [配置联动] / [配置校验]。
 
 x-smart:
-  # ---------- 住宅出口 ----------
+  # ---------- 住宅 / 独享出口（按你的实际节点类型选一种取消注释，切勿照搬他人国家） ----------
   residential:
-    # 总开关：true = 有家宽；false = 没有（两组不建、AI 改投机场）；'auto' 不推荐
-    enabled: true
+    # 总开关：
+    #   false = 纯机场订阅（没有买静态家宽或独享 VPS）→ Claude / ChatGPT / Gemini 自动走无香港的机场 AI 组
+    #   true  = 启用独立住宅或独享 VPS 出口（支持 US / JP / SG / UK / DE / TW / KR 等任意支持地区）
+    #   'auto' = 按运行期可见节点名自动探测（无命中自动退回纯机场模式）
+    enabled: 'auto'
 
-    # 锁哪一台：只写节点名。先完整匹配，再按 includes（须恰好命中 1 台）
-    #   自己起的名字 → 写全：'🏠IP-JP'
-    #   订阅下发的长名字 → 写稳定片段：'JP-静态33'
-    primary: '🏠IP-JP'
-
-    # 住宅凭据（可选）：和手机端是同一个键，写了脚本会自动注入节点并补 dialer-proxy。
-    # 你也可以继续用下面的 +proxies，两者等价；节点名要能命中 nodePattern（带 🏠 / 住宅 等）。
-    # 每项可以是对象，也可以直接贴服务商给的一行串（末尾 #名字 可指定节点名）：
+    # 【场景 1：自备任意国家静态家宽 / 自建独享干净 VPS】
+    # 桌面与手机共用同一个 nodes 键，primary 留空会自动锁定第一台，前置跳板自动按节点地区匹配亚洲/美洲/欧洲！
+    # 支持直接贴服务商一行串（末尾 #名称），或写完整 Clash 节点对象（自建 SS/Trojan/VLESS 无需强求名称带 🏠）：
+    # enabled: true
     # nodes:
-    #   - { name: '🏠IP-JP', type: http, server: 203.0.113.10, port: 7012, username: 'user', password: 'pass' }
-    #   - 'gw.nobleproxy.com:12345:your-username:your-password#🏠US-Noble'
-    #   - 'socks5://user:pass@1.2.3.4:7012#🏠IP-US-A'
-    #   - 'https://user:pass@gate.example.com:443'
-    # ⚠️ 一行串只在 residential.nodes 里支持；+proxies 必须写完整对象（内核不认字符串）。
-    # ⚠️ 名字含 🏠 / IP- 才会进「住宅出口」，但这类名字也被排除在所有地区组之外
-    #    （防止住宅流量被自动择优烧掉）——要让某客户端固定走它，用 appProxy.ports 指向节点名。
+    #   - '203.0.113.10:7012:your-user:your-pass#🏠IP-US'
+    #   - 'socks5://user:pass@198.51.100.22:1080#🏠IP-SG'
+    #   - { name: 'My-Clean-VPS-DE', type: ss, server: 198.51.100.30, port: 8388, cipher: aes-128-gcm, password: 'pass' }
 
-    # 锁不上时：'reject' = 只剩阻断（默认，最安全）｜'collect' = 退回收编
-    pinMiss: 'reject'
+    # 【场景 2：锁定订阅自带的某台家宽 / 独享节点】
+    # enabled: true
+    # primary: 'US-ISP-01'      # 先完整匹配，再按唯一子串命中；命中 0 台或多台按 pinMiss 处理
+    # pinMiss: 'reject'         # 'reject' = 锁不上即阻断防换国风控（默认）｜'collect' = 退回全量收编
 
-    # 没配 primary 时，把哪个国家的住宅排到组首（只重排、不淘汰）
-    prefer: 'JP'
+    # 【场景 3：动态家宽池 / 多台住宅节点手动切换】
+    # enabled: true
+    # pinOnly: false            # 关闭单节点死锁，允许组内放入多台住宅节点
+    # prefer: 'US|SG|JP'        # 按正则把偏好地区的住宅节点排到组首（只重排、不淘汰）
 
-    # 订阅自带住宅的 dialer-proxy 怎么处理：
-    #   true / 'fill' = 只给空的补「前置-亚洲」（默认。人在国内必须走这条：
-    #                   直连海外网关会被墙，TCP 通、一发数据就 RST，见 troubleshooting 坑 32）
-    #   'strip'  = 删掉，本机直连住宅网关 —— 只有「人在海外 / 直连路径干净」才值得
-    #   'override' = 全部改指「前置-亚洲」
-    #   false    = 不碰（连 residential.nodes 也不自动补）
-    upstream:
-      # inject: 'fill'       # 默认就是 fill，不写即可；'strip' 仅海外机器用
-      # enabled: true          # 要不要建「前置-亚洲」跳板组
-      # group: '前置-亚洲'
-      # filter: '日本|JP|🇯🇵|…'  # 跳板池收哪些节点（默认亚洲关键词）
+    # 【场景 4：前置跳板策略（国内网络必开，海外干净网络可剥离直连）】
+    # upstream:
+    #   enabled: true
+    #   region: 'auto'          # 'auto' 按出口节点自动选洲际跳板（单洲机场缺节点自动放宽全球）｜'asia'｜'americas'｜'europe'｜'global'
+    #   inject: 'fill'          # 'fill' 默认只补空｜'strip' 人在海外直连网关省一跳｜'override' 强制改写｜false 不改动
+    #   group: '前置-亚洲'       # 留空或不写时由 region='auto' 自动命名为 前置-亚洲 / 前置-美洲 / 前置-欧洲 / 前置-全球
 
-    # AI 相关：默认就是「只走住宅，否则阻断」，一般不用改
-    # aiStrict: true           # AI 服务商 / Anthropic IP 段 / Claude+ChatGPT 进程 → 住宅
-    # allAI: false             # true = 整个 forAI 走住宅（会自动联动开启 aiStrict；会烧流量，含 YouTube）
-    # escapeToAI: false        # true = 允许在面板把住宅出口切成 AI 应急（破坏契约）
+    # AI 三巨头相关：有独立出口时 Claude + ChatGPT 默认严格走该出口；Gemini 默认走无 HK 的机场 AI 组
+    # aiStrict: true              # Claude / ChatGPT / OpenAI 官方域与 Anthropic IP 段 → 独立出口（无家宽时自动走 AI 组）
+    # geminiToResidential: false  # true = 将 Gemini + Google 账号/API/IP 段一并原子切换至独立出口（不限流家宽/VPS 推荐）
+    # allAI: false                # true = 整个泛 AI 规则集（forAI）走独立出口（按量计费家宽慎开）
+    # escapeToAI: false           # true = 允许在面板把住宅出口手动切成 AI 应急
     # nodePattern: '🏠|IP-|家宽|住宅|静态|[Rr]esi|…'
-    # group: '住宅出口'        # 改名后内置 7865 端口与住宅进程规则会自动同步迁移
+    # group: '住宅出口'           # 改名后内置 7865 端口与住宅进程规则会自动同步迁移
 
   # ---------- 应用级分流 ----------
-  # processes 按「出口组 → 进程列表」写，proxy 只写一次；内置默认 17 条不会丢。
+  # processes 按「出口组 → 进程列表」写，proxy 只写一次；内置默认 23 条（Claude/ChatGPT/Codex/Gemini/Antigravity 等）不会丢。
   # 银行/金融 App 不要写这里（拦不住 VPN 检测），请在 FlClash「应用」页移出 VPN 白名单。
   #   列表项：包名/进程名字符串，或 { value, type? }（type: path / path-regex / name-regex / uid）
   #   删默认项：{ value: 'com.whatsapp', remove: true }（放任意数组里即可）
@@ -106,14 +101,12 @@ x-smart:
   # keepSubGroups: true        # 保留订阅自带策略组（避免 dialer-proxy 悬空）
   # modeGuard: true            # 把内核钉在「规则」模式
 
-# ---------- 自备住宅节点：两种写法等价 ----------
-# ① 写在上面 residential.nodes 里（推荐：两端同一个键，dialer-proxy 自动补）
-# ② 用 +proxies（需要额外字段时更灵活）：
-# 不注入就把整段删掉。字段说明见 residential.example.yaml。
+# ---------- 自备住宅 / 独享节点：两种写法等价 ----------
+# ① 写在上面 residential.nodes 里（推荐：桌面手机同一个键，洲际跳板自动匹配，还支持一行串）
+# ② 用 +proxies（需要自定义高级协议字段时使用，须排在 smart.js 上面）：
 # +proxies:
-#   - name: '🏠IP-JP'
-#     type: http        # ⚠️ 按服务商给的协议填：HTTP 代理写 http，SOCKS5 才写 socks5
-#                       #    写错的表现是「TCP 能连上、一握手就 reset」，很难查（见 troubleshooting 坑 30）
+#   - name: '🏠IP-示例'
+#     type: http        # ⚠️ 按服务商实际协议填写：HTTP 代理写 http，SOCKS5 才写 socks5
 #     server: 203.0.113.10
 #     port: 7012
 #     username: 'user'

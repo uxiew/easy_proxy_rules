@@ -1,27 +1,39 @@
 name: guard
 
-# 服务端兜底：本地 hook 可以被 --no-verify 绕过，这里不行。
-# 每次 push / PR 都对全仓文件 + 全部提交信息做一次扫描。
+# 服务端全量防线：
+#   1) 全仓文件 + 全部提交历史敏感信息扫描
+#   2) smart.js / ruleset / tools/smart-configurator.html 构建期契约自检（Claude/GPT/Gemini 零串组、规则顺序、零 IP-ASN）
+#   3) flclash.js 构建产物与 smart.js 指纹同步校验
+#   4) claude-guard 37 项离线端到端自检
 
 on:
   push:
   pull_request:
 
 jobs:
-  sensitive-scan:
+  verify-and-guard:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0          # 需要完整历史才能扫提交信息
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: 扫描敏感信息
+      - name: 扫描敏感信息（文件与全历史提交）
         env:
-          # 仓库 Secret：把你不想公开的字面值放进去（换行或逗号分隔）
-          # 未配置时脚本会提示，并只做路径 + token 形态检查
           SENSITIVE_PATTERNS: ${{ secrets.SENSITIVE_PATTERNS }}
         run: node scripts/scan-sensitive.mjs --all
+
+      - name: 构建期契约自检与配置器同源校验
+        run: node build-flclash.js --check
+
+      - name: 校验 flclash.js 产物指纹同步
+        run: node --experimental-strip-types scripts/check-artifact-sync.ts
+
+      - name: 运行 claude-guard 终端守卫自检
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+          zsh claude-guard/selftest.zsh

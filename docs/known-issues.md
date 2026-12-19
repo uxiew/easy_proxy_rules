@@ -5,7 +5,7 @@
 记录**仍然存在**的坑、刻意的取舍、以及还没实测过的部分。修好的问题不在这里——那些进
 [踩过的坑](troubleshooting.md)；这里只列「现在还会咬人」的。
 
-最后核对：2026-12-16。
+最后核对：2026-12-19。
 
 ---
 
@@ -56,31 +56,24 @@
 `[专用端口] ai-in:7865 与已有的 residential-in:7865 冲突（name / port 必须唯一），已跳过`。
 内核不会因此起不来，但**你以为生效的那条其实没生效**——看到这行就去改名或改端口。
 
-## 7. 文档与代码的漂移（本次已修，留个记号）
+## 7. 配置器与代码的同源防漂移（已自动化校验）
 
-| 位置 | 原来写的 | 实际 |
+| 位置 | 保障机制 | 当前事实 |
 | --- | --- | --- |
-| `configuration.md` / `custom-config.md` | 默认 9 / 14 条进程规则 | 现为 **17 条**（`住宅出口` 8 条 + `AI` 3 条 + `US` 6 条，以 `DEFAULT_CONFIG` 为准） |
-| `traffic-entry.md` | `PROCESS-PATH,/opt/homebrew/bin/agy` | `PROCESS-PATH-REGEX,^/opt/homebrew/bin/agy` |
-| `getting-started.md` | 「所有 YAML 覆写都必须排在 `smart.js` 之后」 | 规则类在后，**配置类（`x-smart`）必须在前** |
-
-这类漂移没有自动检查，只能靠改代码时顺手核对。§8 是下次自查的检查单。
+| `smart.js` ↔ `tools/smart-configurator.html` | `build-flclash.js` 的 `checkConfiguratorParity()` 构建期逐条强校验 | 内置进程规则现为 **23 条**（`住宅出口` 11 条 + `AI` 6 条 + `US` 6 条），漏同步任意一条或缺失新配置字段直接构建失败 |
+| `smart.js` ↔ `ruleset/webrtc-guard.list` | `checkWebrtcParity()` 逐行比对 | 11 条内联 STUN 拦截规则完全一致 |
+| `getting-started.md` | 覆写链顺序约定 | 规则类在后，**配置类（`x-smart`）必须排在 `smart.js` 之前** |
 
 ## 8. 自查检查单（改完 `smart.js` 跑一遍）
 
 ```bash
-node build-flclash.js                                  # 构建自检（组环 / 关键域名 / 规则集条目 / 地区覆盖与顺序）
-node --experimental-strip-types scripts/check-artifact-sync.ts   # flclash.js 是否与 smart.js 同步
-bun scripts/check-groups.ts --config "$HOME/Library/Application Support/mihomo-party/work/config.yaml" --quiet
-node scripts/scan-sensitive.mjs --all                  # 敏感值
-grep -rn "9 条\|前置-日本\|PROCESS-PATH," docs/          # 陈旧数字与旧写法
+npm run build                                                    # 构建产物 + 沙箱契约自检（Claude/GPT/Gemini 命中 / 9 层顺序 / 零 IP-ASN / 配置器同源）
+npm test                                                         # 只读全套校验：build --check + 产物指纹同步 + claude-guard 自测
+node --experimental-strip-types scripts/check-groups.ts --config "$HOME/Library/Application Support/mihomo-party/work/config.yaml" --quiet
+npm run scan                                                     # 全仓敏感值与本机 /Users/ 私人路径扫描
 ```
 
-第 2 条现在已接进 `pre-commit`（碰到源文件才检查），平时不用手动跑；
-`--no-verify` 绕过 hook 后手动补一次即可。
-
-前四条能自动化，最后一条只能人工判断——**数字类描述尽量别写死在文档里**，或者写成
-「默认若干条（以 `DEFAULT_CONFIG` 为准）」。
+前两条与敏感扫描均已接进 `.githooks/pre-commit` 与 GitHub Actions CI（`guard.yml`），所有 `.ts` 脚本同时支持 `node --experimental-strip-types`（Node 22+）与 `bun`。
 
 **桌面端还要多做一步**（不在上面的检查里）：把新 `smart.js` 贴回 Clash Party 的覆写面板再重载。
 `check-artifact-sync.ts` 只管 `flclash.js`，面板里那份脚本是**另一份副本**，它不会发现

@@ -1,44 +1,31 @@
 # ============================================================
-# AI 服务商官方域名 —— 强制走静态住宅 IP
+# AI 服务商官方域名 —— 强制走静态住宅 IP（零双 IP 严格同源）
 # ============================================================
-# 谁在用：smart.js 里 `RULE-SET,aiStrict, 住宅出口`，排在 forAI 之前
+# 谁在用：smart.js 里 `RULE-SET,aiStrict, 住宅出口`，排在所有泛 AI 与拦截规则之前
 # 格式：classical + text，一行一条，子域自动包含
 #
-# ⚠️ 三条铁律（都踩过坑，别改）：
-#   1. 只用 DOMAIN / DOMAIN-SUFFIX，禁止 DOMAIN-KEYWORD / DOMAIN-REGEX。
-#      ai.yaml 里那句 `DOMAIN-REGEX,google.*` 会连 googlevideo.com（YouTube 视频流）
-#      一起命中——几 GB 流量按住宅计费，一小时烧光一个月额度。
-#   2. 绝对不能写行尾注释。`DOMAIN-SUFFIX,a.com  # 注释` 会被整体当成域名，
-#      规则静默失效、永不匹配（已用 mihomo v1.19 实测）。注释只能单独一行。
-#   3. 主站走住宅，它的「人机验证 / 登录 / 遥测」必须一起走住宅。
-#      Turnstile 看到住宅 IP、主站请求却从机场 IP 来，风控直接判会话异常。
-#
-# 原则：这里只放「有账号体系、会风控」的 AI 服务商。
-#       中转站 / 镜像站 / API 代理留给 AI 组（机场），它们本身不查 IP 画像。
+# 三条铁律：
+#   1. 只用 DOMAIN / DOMAIN-SUFFIX，严禁 DOMAIN-KEYWORD / DOMAIN-REGEX
+#      （避免误把第三方站点或大流量视频 CDN 卷进按量计费的住宅出口）。
+#   2. 严禁行尾注释（mihomo 会将 `域名 # 注释` 整体当成域名导致静默失效）。
+#   3. 主站走住宅，其人机验证、SSO 登录、支付风控、遥测与文件存储域必须同走住宅，
+#      杜绝同一会话出现「住宅 IP + 机场 IP」双出口分裂。
 # ============================================================
 
-
 # ------------------------------------------------------------
-# Anthropic / Claude —— 风控最严，全套覆盖
+# 1. Anthropic / Claude / Claude Code —— 头等保护，全套同源
 # ------------------------------------------------------------
-
-# api / console / docs / support 全在这一个后缀下
-DOMAIN-KEYWORD,anthropic
 DOMAIN-SUFFIX,anthropic.com
+DOMAIN-SUFFIX,anthropic.ai
+DOMAIN-SUFFIX,anthropic.io
+DOMAIN-SUFFIX,anthropic.team
 DOMAIN-SUFFIX,claude.ai
-# docs.claude.com、support.claude.com
 DOMAIN-SUFFIX,claude.com
-# Artifacts 公开分享页
 DOMAIN-SUFFIX,claude.site
-# 官方短链（邮件里的登录/验证链接）
 DOMAIN-SUFFIX,clau.de
-# 附件与文件预览
 DOMAIN-SUFFIX,claudeusercontent.com
-# Claude Code MCP 客户端
 DOMAIN-SUFFIX,claudemcpclient.com
-# Claude Code MCP 内容
 DOMAIN-SUFFIX,claudemcpcontent.com
-# 官方其他产品域（Claude Code Antspace 云端环境 / 快捷入口 / 学院 / 开发者域，手机端无 geosite 兜底时靠这里钉住宅）
 DOMAIN-SUFFIX,claude.app
 DOMAIN-SUFFIX,claude.dev
 DOMAIN-SUFFIX,claude.new
@@ -47,62 +34,70 @@ DOMAIN-SUFFIX,claudestudio.com
 DOMAIN-SUFFIX,claudeacademy.com
 DOMAIN-SUFFIX,chatbotclaude.com
 DOMAIN-SUFFIX,ant.dev
-DOMAIN-SUFFIX,anthropic.team
 DOMAIN-SUFFIX,antspace.dev
-# 登录托管页（漏了会一直跳登录）
 DOMAIN,anthropic.auth0.com
 DOMAIN,anthropic.com.cdn.cloudflare.net
 DOMAIN,servd-anthropic-website.b-cdn.net
-# 官方博客（页面内嵌资源）
 DOMAIN,anthropic-com.ghost.io
 
-# --- Claude / OpenAI 的人机验证与登录（必须与主站同 IP）---
+# ------------------------------------------------------------
+# 2. OpenAI / ChatGPT / Codex / Sora —— 头等保护，含附件与 CDN 同源
+# ------------------------------------------------------------
+DOMAIN-SUFFIX,openai.com
+DOMAIN-SUFFIX,openai.org
+DOMAIN-SUFFIX,openaifoundation.org
+# chatgpt.com 覆盖网页、桌面端常驻 WebSocket 与 ab.chatgpt.com 遥测
+DOMAIN-SUFFIX,chatgpt.com
+DOMAIN-SUFFIX,chat.com
+DOMAIN-SUFFIX,chatgpt.site
+DOMAIN-SUFFIX,chatgptapi.com
+DOMAIN-SUFFIX,searchgpt.com
+DOMAIN-SUFFIX,sora.com
+DOMAIN-SUFFIX,crixet.com
+DOMAIN-SUFFIX,oaistatsig.com
+DOMAIN-SUFFIX,oaistatic.com
+DOMAIN-SUFFIX,oaiusercontent.com
+DOMAIN-SUFFIX,openaimerge.com
+DOMAIN,cdn.openaimerge.com
+DOMAIN,openai.com.cdn.cloudflare.net
+DOMAIN-SUFFIX,openaiapi-site.azureedge.net
+DOMAIN,openaicom-api-bdcpf8c6d2e9atf6.z01.azurefd.net
+DOMAIN,openaiassets.blob.core.windows.net
+DOMAIN,openaicomproductionae4b.blob.core.windows.net
+DOMAIN,production-openaicom-storage.azureedge.net
+DOMAIN-SUFFIX,openaicom.imgix.net
+DOMAIN-SUFFIX,openai.azure.com
+DOMAIN,openai.qualtrics.com
 
-# Cloudflare Turnstile 人机验证。这条最关键：
-# 主站走住宅、验证走机场，风控立刻判会话异常，换了 IP 也照样被拦。
+# ------------------------------------------------------------
+# 3. Claude / OpenAI 共用的人机验证、SSO 登录、KYC、支付、语音与遥测
+# ------------------------------------------------------------
+# Cloudflare Turnstile / Arkose / hCaptcha 人机验证（必须与主站同 IP）
 DOMAIN-SUFFIX,challenges.cloudflare.com
-# Arkose Labs 验证码（OpenAI 注册/登录常用）
 DOMAIN-SUFFIX,arkoselabs.com
 DOMAIN-SUFFIX,client-api.arkoselabs.com
-# hCaptcha 人机验证
 DOMAIN-SUFFIX,hcaptcha.com
-# Auth0 与 WorkOS（Claude / OpenAI / Cursor 企业与 SSO 登录托管）
+# Auth0 / WorkOS 企业与 SSO 登录托管
 DOMAIN-SUFFIX,auth0.com
 DOMAIN-SUFFIX,workos.com
 DOMAIN-SUFFIX,workoscdn.com
 DOMAIN-SUFFIX,authkit.app
-
-# --- Claude 的 KYC 与反欺诈 ---
-
-# 证件核验与通知回跳（Persona Identities）
+# Persona KYC 核验、Sift 反欺诈与证书链
 DOMAIN-SUFFIX,withpersona.com
 DOMAIN-SUFFIX,frompersona.com
-# 如遇 KYC 地址自动补全校验，可临时取消下一行注释（平时不开以免网页内嵌地图走住宅）：
-# DOMAIN,maps.googleapis.com
-# 注册/支付反欺诈打分
 DOMAIN-SUFFIX,sift.com
 DOMAIN-SUFFIX,siftscience.com
-# 证书链，缺了 API 握手失败
 DOMAIN-SUFFIX,identrust.com
-
-# --- Claude 语音 / 客服 / 支付 ---
-
-# 语音对话（WebRTC 信令）
+# LiveKit 实时语音信令、Intercom 客服、Stripe 支付指纹与 SignalR 推送
 DOMAIN-SUFFIX,livekit.cloud
 DOMAIN-SUFFIX,livekit.run
-# 客服窗口
 DOMAIN-SUFFIX,intercom.io
 DOMAIN-SUFFIX,intercomcdn.com
-# 订阅付款与 Stripe Radar 设备指纹信标（m.stripe.network 若掉进机场易触发拒卡）
 DOMAIN-SUFFIX,stripe.com
 DOMAIN-SUFFIX,stripe.network
 DOMAIN-SUFFIX,stripecdn.com
-# 实时推送
 DOMAIN-SUFFIX,signalr.net
-
-# --- Claude 的遥测（IP 必须与主站一致，否则会话被判异常）---
-
-# 功能开关 / AB 实验（含 Statsig 官方防拦截别名域，漏掉会落到 AUTO 造成双 IP）
+# Statsig / FeatureGates / GrowthBook 功能开关与 AB 实验（防落入 AUTO 造成双 IP）
 DOMAIN-SUFFIX,statsigapi.net
 DOMAIN-SUFFIX,statsig.com
 DOMAIN-SUFFIX,featuregates.org
@@ -110,9 +105,7 @@ DOMAIN-SUFFIX,featureassets.org
 DOMAIN-SUFFIX,prodregistryv2.org
 DOMAIN-SUFFIX,growthbook.io
 DOMAIN-SUFFIX,usefathom.com
-# Datadog 遥测：必须全后缀 + 连字符独立根域 + RUM SDK 脚本域一起覆盖，否则漏网请求会掉进后面
-# ai.yaml 的 DOMAIN-KEYWORD,datadog（走机场 AI 组），造成遥测 IP 与主站住宅 IP 分裂。
-# 用 DOMAIN-SUFFIX 同时覆盖 rum.browser-intake-datadoghq.com 等子域。
+# Datadog RUM 与日志遥测（防落入 ai.yaml 的 DOMAIN-KEYWORD,datadog）
 DOMAIN-SUFFIX,datadoghq.com
 DOMAIN-SUFFIX,datadoghq.eu
 DOMAIN-SUFFIX,datadoghq-browser-agent.com
@@ -121,78 +114,29 @@ DOMAIN-SUFFIX,browser-intake-us3-datadoghq.com
 DOMAIN-SUFFIX,browser-intake-us5-datadoghq.com
 DOMAIN-SUFFIX,browser-intake-eu1-datadoghq.com
 DOMAIN-SUFFIX,browser-intake-ap1-datadoghq.com
-# 前端报错上报（含 browser.sentry-cdn.com 脚本域，防止落入 ai.yaml 的 DOMAIN-KEYWORD,sentry）
+# Sentry 前端错误上报（防落入 ai.yaml 的 DOMAIN-KEYWORD,sentry）
 DOMAIN-SUFFIX,sentry.io
 DOMAIN-SUFFIX,sentry-cdn.com
 
-
 # ------------------------------------------------------------
-# OpenAI / ChatGPT
+# 4. Meta AI / Llama / Muse
 # ------------------------------------------------------------
-DOMAIN-SUFFIX,openai.com
-# ⚠️ chatgpt.com 后缀同时覆盖桌面端 Remote Control 的常驻 WebSocket
-#    （wss://chatgpt.com/backend-api/wham/remote/control/...）与 ab.chatgpt.com 等遥测域。
-#    这条长连接不读系统代理，靠 NARROW_TUN.includeAI 把 DNS/fake-ip 段塞进 TUN 才进内核；
-#    进内核后由 PROCESS-PATH-REGEX,^/Applications/ChatGPT\.app/ 或本规则集送住宅出口。
-#    不要把它挪进 AI_STATIC_TO_AI 或 directExtra。
-DOMAIN-SUFFIX,chatgpt.com
-DOMAIN-SUFFIX,chatgptapi.com
-DOMAIN-SUFFIX,oaistatsig.com
-DOMAIN,cdn.openaimerge.com
-# 网页静态资源与图片 CDN（默认 aiStaticToAI 为空，与主站同走住宅出口，彻底避免双 IP）
-DOMAIN-SUFFIX,oaistatic.com
-# 上传/下载附件
-DOMAIN-SUFFIX,oaiusercontent.com
-DOMAIN-SUFFIX,openaiapi-site.azureedge.net
-DOMAIN-SUFFIX,openaicom.imgix.net
-DOMAIN-SUFFIX,sora.com
-DOMAIN-SUFFIX,openai.azure.com
-
-# ------------------------------------------------------------
-# Meta / Facebook —— AI 助手、Llama、Muse 系列
-# ------------------------------------------------------------
-# Meta AI 助手（网页版；FB/IG/WhatsApp 应用内的 Meta AI 无法单独拆分，
-#   应用流量本身是社交大类，不在此规则范围内）
 DOMAIN-SUFFIX,meta.ai
-# AI 研究院与模型主页（ai.meta.com/zeppelin 等都在这个后缀下）
 DOMAIN-SUFFIX,ai.meta.com
-# Meta 企业域：Muse Spark / Muse Image / AI Studio（aisuite.meta.com）/
-#   账号登录（accounts.meta.com）都挂在这上面。
-#   ⚠️ 代价：www.meta.com 是 Quest 商店，也会跟着走住宅，流量不大可接受
 DOMAIN-SUFFIX,meta.com
-# Muse 独立站（muse.ai）—— 必须和 meta.com 同一梯队：
-#   页面在 muse.ai、登录态在 auth.meta.com / accounts.meta.com。
-#   只把 auth 走住宅、页面留机场，会出现「OAuth 在不同出口 IP 之间跳」→ 会话绑不上，
-#   表现就是 muse.ai/access 白屏、401、反复跳登录。实测 12:12 muse.ai 走 AUTO[新加坡]、
-#   auth.meta.com 走 住宅-JP，页面出不来。整站同出口即正常。
 DOMAIN-SUFFIX,muse.ai
-# Llama 系列官网与 Llama API（api.llama.com）
 DOMAIN-SUFFIX,llama.com
-# AudioCraft（MusicGen/AudioGen）、Seamless 翻译等 FAIR 演示站
 DOMAIN-SUFFIX,metademolab.com
-# Meta AI 登录态走 Facebook 账号体系，但 facebook.com 是社交大类不能整体走住宅；
-# 如果 Meta AI 网页登录频繁异常，考虑单独加：
-# DOMAIN,accounts.facebook.com
 
 # ------------------------------------------------------------
-# xAI / Grok
+# 5. xAI / Grok
 # ------------------------------------------------------------
 DOMAIN-SUFFIX,grok.com
 DOMAIN-SUFFIX,grokipedia.com
 DOMAIN-SUFFIX,x.ai
-# Grok 登录态挂在 X 账号上 —— 2026-11-05 摘除 DOMAIN-SUFFIX,x.com，三个原因：
-#   1) 后缀匹配范围过大：x.com / api.x.com / chat-ws.x.com / jf.x.com 全被拽进住宅，
-#      等于把「浏览器刷 X」和「Claude 会话」挤在同一个出口 IP 上；
-#   2) 只搬一半更糟：媒体域名 pbs/video/abs.twimg.com 不在本表（走 forGlobal → 机场），
-#      实际效果是「页面壳在住宅、图片视频在机场」——对 X 自己的风控比全走机场更不自然；
-#   3) X 是社交平台，不属于本表「有账号体系、会风控的 AI 服务商」的定位。
-# 现在 x.com 整体回落 AUTO（机场日本），与 Gemini 同等待遇。
-# 若某天在 Grok 里用 X 账号登录被判环境异常，只放开这一条（精确到登录子域）：
-# DOMAIN,accounts.x.com
-
 
 # ------------------------------------------------------------
-# Perplexity / Mistral / Groq / Cohere
+# 6. Perplexity / Mistral / Groq / Cohere / Poe / Cursor / Augment
 # ------------------------------------------------------------
 DOMAIN-SUFFIX,perplexity.ai
 DOMAIN-SUFFIX,perplexity.com
@@ -202,38 +146,11 @@ DOMAIN-SUFFIX,groq.com
 DOMAIN-SUFFIX,groqcloud.com
 DOMAIN-SUFFIX,cohere.com
 DOMAIN-SUFFIX,cohere.ai
-
-
-# ------------------------------------------------------------
-# 其他有账号体系的 AI 服务
-# ------------------------------------------------------------
 DOMAIN-SUFFIX,poe.com
-# Poe 静态资源 CDN（与主站同住宅出口，避免双 IP）
 DOMAIN-SUFFIX,poecdn.net
-# Cursor IDE（含 cursor.sh / api / 静态与更新分发 CDN / Anysphere 账号域）
 DOMAIN-SUFFIX,cursor.com
 DOMAIN-SUFFIX,cursor.sh
 DOMAIN-SUFFIX,cursorapi.com
 DOMAIN-SUFFIX,cursor-cdn.com
 DOMAIN-SUFFIX,anysphere.inc
 DOMAIN-SUFFIX,augmentcode.com
-
-# Copilot 后端
-
-
-# ------------------------------------------------------------
-# Gemini / Google AI —— 默认关闭
-# ------------------------------------------------------------
-# 只把 gemini.google.com 丢给住宅、googleapis/gstatic 留在机场，
-# 会造成「页面在住宅 IP、接口在机场 IP」的割裂，反而更容易触发 Google 风控。
-# 真要开，必须把下面 7 行一起放开（含 Google 通用资产）。
-# 注意 gstatic.com / googleapis.com 是 Google 全家共用（YouTube、Drive、地图），
-# 打开后住宅流量会明显上涨，自行权衡。
-#
-# DOMAIN,gemini.google.com
-# DOMAIN,aistudio.google.com
-# DOMAIN,bard.google.com
-# DOMAIN,makersuite.google.com
-# DOMAIN-SUFFIX,generativelanguage.googleapis.com
-# DOMAIN-SUFFIX,googleapis.com
-# DOMAIN-SUFFIX,gstatic.com

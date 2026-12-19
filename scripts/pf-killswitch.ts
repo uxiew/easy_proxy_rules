@@ -1,6 +1,6 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
- * pf-killswitch —— 代理挂掉时按网卡 fail-closed（macOS / PF）
+ * pf-killswitch —— 代理挂掉时按网卡 fail-closed（macOS / PF，兼容 Node 22+ 与 Bun）
  *
  * 思路（社区共识，见 docs/fail-closed.md）：
  *   物理网卡只放行「发往节点真实 IP」「DNS」「局域网 / DHCP / mDNS」，其余出站一律 drop。
@@ -24,17 +24,17 @@
  *   替换策略是「并集 + 宽限期」：新解析到的立刻生效，旧 IP 只要 10 分钟内出现过就继续放行。
  *   这样订阅刚切换、核心还在重连的那几十秒里不会两头都断；10 分钟后旧 IP 自动清掉。
  *
- * 用法：
- *   bun scripts/pf-killswitch.ts render           # 只打印规则与要放行的 IP（不需要 sudo）
- *   bun scripts/pf-killswitch.ts apply            # 下发规则，默认 180 秒保险丝自动撤销
- *   bun scripts/pf-killswitch.ts confirm          # 演练通过 → 取消保险丝，规则固化
- *   bun scripts/pf-killswitch.ts sync             # 只刷新 table（换订阅后跑这条）
- *   bun scripts/pf-killswitch.ts watch            # 常驻：配置变化 / 每 60 秒自动 sync
- *   bun scripts/pf-killswitch.ts suspend --for 180 # 安全窗口：只放开订阅域名 80/443，其余照旧拦
- *   bun scripts/pf-killswitch.ts suspend --for 60 --open   # 全开窗口（真实 IP 会暴露）
- *   bun scripts/pf-killswitch.ts status           # anchor 规则 + table 内容
- *   bun scripts/pf-killswitch.ts off              # 立刻撤销
- *   bun scripts/pf-killswitch.ts install          # 生成 LaunchDaemon plist 与安装命令
+ * 用法（Node 22+ 或 Bun 均可）：
+ *   node --experimental-strip-types scripts/pf-killswitch.ts render
+ *   sudo node --experimental-strip-types scripts/pf-killswitch.ts apply
+ *   node --experimental-strip-types scripts/pf-killswitch.ts confirm
+ *   node --experimental-strip-types scripts/pf-killswitch.ts sync
+ *   node --experimental-strip-types scripts/pf-killswitch.ts watch
+ *   node --experimental-strip-types scripts/pf-killswitch.ts suspend --for 180
+ *   node --experimental-strip-types scripts/pf-killswitch.ts suspend --for 60 --open
+ *   node --experimental-strip-types scripts/pf-killswitch.ts status
+ *   node --experimental-strip-types scripts/pf-killswitch.ts off
+ *   node --experimental-strip-types scripts/pf-killswitch.ts install
  *
  * 选项：
  *   --client <name>   clash-party（默认）；别的客户端用 --config 指路径
@@ -50,17 +50,20 @@
  *   --strict          解析失败 > 0 就拒绝执行（默认只警告）
  *   --host <domain>   suspend 时额外放行这个域名（新订阅域名还没写进 profile.yaml 时用）
  *   --open            suspend 时清空规则（默认不清，只放开订阅域名）
- *   --subscribe-hosts     长期放行订阅域名 IP（默认不放行；开了订阅自动更新才能直连成功，
- *                         代价是这些 IP 的 80/443 会被放开，CDN 共用 IP 时等于开了个口子）
+ *   --subscribe-hosts 长期放行订阅域名 IP（默认不放行；开了订阅自动更新才能直连成功，
+ *                     代价是这些 IP 的 80/443 会被放开，CDN 共用 IP 时等于开了个口子）
  */
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import dns from "node:dns/promises";
+import { fileURLToPath } from "node:url";
 import { execSync, spawnSync } from "node:child_process";
+import { parseYaml } from "./lib-yaml.ts";
 
 const HOME = os.homedir();
+const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** 客户端 → 运行时配置（别的 Mihomo GUI 目录结构相同，用 --config 指过去即可） */
 const CLIENTS: Record<string, string> = {
@@ -173,7 +176,6 @@ function physicalInterfaces(defIface: string): string[] {
       return false;
     }
   };
-  // 只留真的配了 IPv4 的 en*，否则会把一堆 inactive 的 en1..en7 写进规则
   const en = all.filter((n) => /^en\d+$/.test(n) && withInet(n)).sort();
   return [...new Set([defIface, ...en])].filter((n) => n && !n.startsWith("utun"));
 }
@@ -196,11 +198,11 @@ function localSubnet(iface: string): string | null {
   }
 }
 
-type Node = { name: string; server: string };
+type ProxyNode = { name: string; server: string };
 
-function readNodes(configPath: string): { nodes: Node[]; providerWarn: boolean } {
+function readNodes(configPath: string): { nodes: ProxyNode[]; providerWarn: boolean } {
   const text = fs.readFileSync(configPath, "utf8");
-  const doc = (Bun as any).YAML.parse(text) as any;
+  const doc = parseYaml(text);
   const proxies: any[] = Array.isArray(doc?.proxies) ? doc.proxies : [];
   const nodes = proxies
     .map((p) => ({ name: String(p?.name ?? "?"), server: String(p?.server ?? "") }))
@@ -209,31 +211,51 @@ function readNodes(configPath: string): { nodes: Node[]; providerWarn: boolean }
   return { nodes, providerWarn };
 }
 
-async function resolveAll(nodes: Node[]): Promise<{ v4: Map<string, string[]>; v6: string[]; failed: string[] }> {
+/** 并发解析全部节点主机名（消除数十个域名串行阻塞卡顿） */
+async function resolveAll(nodes: ProxyNode[]): Promise<{ v4: Map<string, string[]>; v6: string[]; failed: string[] }> {
   const v4 = new Map<string, string[]>();
   const v6: string[] = [];
   const failed: string[] = [];
   const seen = new Set<string>();
+  const pending: { host: string; name: string }[] = [];
 
   for (const n of nodes) {
     const host = n.server.replace(/^\[|\]$/g, "");
     if (seen.has(host)) continue;
     seen.add(host);
 
-    if (isIPv4(host)) { v4.set(host, [n.name]); continue; }
-    if (isIPv6(host)) { v6.push(host); continue; }
+    if (isIPv4(host)) {
+      v4.set(host, [n.name]);
+      continue;
+    }
+    if (isIPv6(host)) {
+      v6.push(host);
+      continue;
+    }
+    pending.push({ host, name: n.name });
+  }
 
-    try {
-      const addrs = await dns.lookup(host, { all: true });
-      const ips = addrs.filter((a) => a.family === 4).map((a) => a.address);
-      if (ips.length === 0) { failed.push(host); continue; }
-      for (const ip of ips) {
-        const names = v4.get(ip) ?? [];
-        names.push(`${n.name}(${host})`);
-        v4.set(ip, names);
+  const results = await Promise.all(
+    pending.map(async ({ host, name }) => {
+      try {
+        const addrs = await dns.lookup(host, { all: true });
+        const ips = addrs.filter((a) => a.family === 4).map((a) => a.address);
+        return { host, name, ips };
+      } catch {
+        return { host, name, ips: [] as string[] };
       }
-    } catch {
+    }),
+  );
+
+  for (const { host, name, ips } of results) {
+    if (ips.length === 0) {
       failed.push(host);
+      continue;
+    }
+    for (const ip of ips) {
+      const names = v4.get(ip) ?? [];
+      names.push(`${name}(${host})`);
+      v4.set(ip, names);
     }
   }
   return { v4, v6, failed };
@@ -248,7 +270,7 @@ function readSubscriptionHosts(configPath: string): string[] {
   const profileYaml = path.join(path.dirname(path.dirname(configPath)), "profile.yaml");
   if (!fs.existsSync(profileYaml)) return [];
   try {
-    const doc = (Bun as any).YAML.parse(fs.readFileSync(profileYaml, "utf8")) as any;
+    const doc = parseYaml(fs.readFileSync(profileYaml, "utf8"));
     const items: any[] = Array.isArray(doc?.items) ? doc.items : [];
     const hosts = new Set<string>();
     for (const it of items) {
@@ -266,17 +288,18 @@ function readSubscriptionHosts(configPath: string): string[] {
 }
 
 async function resolveHosts(hosts: string[]): Promise<string[]> {
-  const out: string[] = [];
-  for (const h of hosts) {
-    if (isIPv4(h)) { out.push(h); continue; }
-    try {
-      const addrs = await dns.lookup(h, { all: true });
-      out.push(...addrs.filter((a) => a.family === 4).map((a) => a.address));
-    } catch {
-      /* 订阅域名解析不出来就不放行，不影响节点 */
-    }
-  }
-  return [...new Set(out)];
+  const chunks = await Promise.all(
+    hosts.map(async (h) => {
+      if (isIPv4(h)) return [h];
+      try {
+        const addrs = await dns.lookup(h, { all: true });
+        return addrs.filter((a) => a.family === 4).map((a) => a.address);
+      } catch {
+        return [] as string[];
+      }
+    }),
+  );
+  return [...new Set(chunks.flat())];
 }
 
 // ---------- 状态：上一次解析到的 IP + 最后一次见到的时间 ----------
@@ -297,12 +320,6 @@ function writeState(s: State) {
   fs.writeFileSync(STATE_PATH, JSON.stringify(s, null, 2), { mode: 0o600 });
 }
 
-/**
- * 并集 + 宽限期：
- *   - 本次解析到的 IP → 时间戳刷新为现在
- *   - 上次见过、但这次没解析出来的 → 只要没过 grace 就保留（订阅刚切换时靠它兜底）
- *   - 过期的一律清掉，避免 table 无限膨胀
- */
 function mergeWithGrace(resolved: string[], prev: State, graceSec: number) {
   const now = Date.now();
   const entries: Record<string, string> = {};
@@ -369,8 +386,9 @@ function buildRules(
   lines.push("# 订阅拉取（只有开了 --subscribe-hosts 才有内容；端口限定，避免把 CDN 整段放开）");
   lines.push(`pass out quick on ${on} inet proto tcp to <${o.table}_subs> port { 80, 443 } keep state`);
   lines.push("");
-  lines.push("# 系统 DNS 兜底：核心启动时要用它解析节点域名");
+  lines.push("# 系统 DNS 兜底 + IP 型 DoH：核心启动时要用它解析节点域名");
   lines.push(`pass out quick on ${on} inet proto { tcp, udp } to { 223.5.5.5, 119.29.29.29 } port 53 keep state`);
+  lines.push(`pass out quick on ${on} inet proto tcp to { 1.12.12.12, 120.53.53.53 } port 443 keep state`);
   lines.push("");
   for (const a of o.allow) lines.push(`pass out quick on ${on} inet to ${a} keep state`);
   if (o.allow.length) lines.push("");
@@ -393,7 +411,6 @@ function pfctl(args: string[], check = false) {
   return r;
 }
 
-/** anchor 里当前有没有规则（没有就别 sync，否则会凭空造出一个空表） */
 function anchorLoaded(o: Opts): boolean {
   const r = pfctl(["-a", o.anchor, "-sr"]);
   return r.status === 0 && (r.stdout || "").trim().length > 0;
@@ -433,7 +450,6 @@ async function collect(o: Opts, persist = true): Promise<SyncResult> {
     throw new Error(`有节点域名解析失败（--strict）：${failed.join(", ")}`);
   }
 
-  // 订阅域名单独算：它们不是节点，不进宽限表，也不该占节点表的额度
   const subHostList = o.subHosts ? readSubscriptionHosts(o.config) : [];
   const subIps = subHostList.length ? await resolveHosts(subHostList) : [];
 
@@ -485,7 +501,6 @@ async function doSync(o: Opts, quiet = false): Promise<boolean> {
   if (r.subIps.length) {
     pfctl(["-a", o.anchor, "-t", `${o.table}_subs`, "-T", "replace", "-f", SUBS_TXT], true);
   } else {
-    // 关掉 --subscribe-hosts 之后，别把上一轮的订阅 IP 留在表里
     pfctl(["-a", o.anchor, "-t", `${o.table}_subs`, "-T", "flush"]);
   }
   if (!quiet) {
@@ -562,8 +577,6 @@ async function main() {
     }
 
     const pre = process.getuid?.() === 0 ? "" : "sudo ";
-    // 到点恢复：先回到原规则文件，再把两张表的真实内容补回去（文件缺失的表要显式清空，
-    // 否则窗口期塞进去的 IP 会一直留着放行）
     const resume =
       `pfctl -a ${o.anchor} -f ${o.out}; ` +
       `pfctl -a ${o.anchor} -t ${o.table} -T replace -f ${NODES_TXT}; ` +
@@ -572,7 +585,6 @@ async function main() {
         : `pfctl -a ${o.anchor} -t ${o.table}_subs -T flush; `);
 
     if (o.open) {
-      // 明确要求全开：清空 anchor，窗口内没有任何拦截
       pfctl(["-a", o.anchor, "-F", "rules"], true);
       sh(
         `${pre}sh -c '( sleep ${sec}; ${resume} echo "suspend --open ended at $(date +%T)" >> /tmp/pf-killswitch.log ) >/dev/null 2>&1 &'`,
@@ -581,7 +593,6 @@ async function main() {
       return;
     }
 
-    // 默认：安全窗口。只把订阅域名的 80/443 放开，其余流量继续 fail-closed。
     const hostList = [...new Set([...readSubscriptionHosts(o.config), ...o.hosts])];
     if (!hostList.length) {
       throw new Error(
@@ -628,7 +639,6 @@ async function main() {
           lastSig = sig;
           lastFull = Date.now();
           if (!ok) {
-            // 规则没加载（还没 apply，或刚被 off 掉）：不自己加规则，等下一次
             if (armed) console.log(`[${hhmmss()}] anchor ${o.anchor} 未加载，等待规则重新加载（每 ${o.interval}s 重试）`);
             armed = false;
           } else {
@@ -638,19 +648,20 @@ async function main() {
           }
         }
       } catch (e: any) {
-        // 配置正在被客户端重写时可能读到半截 YAML，下一轮再来，别把守护进程搞死
         console.log(`[${hhmmss()}] sync 失败：${e.message}`);
       }
-      await Bun.sleep(3000);
+      await sleepMs(3000);
     }
   }
 
   if (o.cmd === "install") {
-    const bunPath = execSync("command -v bun", { encoding: "utf8" }).trim();
+    const isBun = !!(globalThis as any).Bun;
+    const runtimeArgs = isBun
+      ? [process.execPath]
+      : [process.execPath, "--experimental-strip-types"];
     const self = path.resolve(process.argv[1]);
-    // 把当前这次的选项原样带进守护进程，否则 daemon 跑的是另一套参数
     const args = [
-      bunPath,
+      ...runtimeArgs,
       self,
       "watch",
       "--client", o.client,
@@ -712,25 +723,22 @@ ${args.map((a) => `    <string>${a}</string>`).join("\n")}
     for (const ip of r.kept) console.log(`  ${ip}  ← 宽限保留`);
     console.log(`\n规则文件: ${o.out}（${conf.split("\n").length} 行）\n`);
     console.log(conf);
-    console.log("要生效：sudo bun scripts/pf-killswitch.ts apply");
+    console.log("要生效：sudo node --experimental-strip-types scripts/pf-killswitch.ts apply");
     return;
   }
 
   pfctl(["-a", o.anchor, "-f", o.out], true);
-  // 表内容以本次解析为准：显式 replace。`pfctl -f` 里的 table { … } 是「往里加」而不是「替换」，
-  // 上一轮残留的 IP（比如刚换掉的旧订阅）会继续被放行。
   pfctl(["-a", o.anchor, "-t", o.table, "-T", "replace", "-f", NODES_TXT], true);
   if (r.subIps.length) {
     pfctl(["-a", o.anchor, "-t", `${o.table}_subs`, "-T", "replace", "-f", SUBS_TXT], true);
   } else {
     pfctl(["-a", o.anchor, "-t", `${o.table}_subs`, "-T", "flush"]);
   }
-  pfctl(["-e"]); // 已经开着会返回非零，忽略
+  pfctl(["-e"]);
   console.log(`apply: 已加载规则 + ${r.ips.length} 个节点 IP 到 anchor ${o.anchor}`);
 
   if (o.fuse > 0) {
     const pidFile = "/tmp/pf-killswitch-fuse.pid";
-    // 同一次 sudo 里 fork 出保险丝：到点自动清空 anchor
     sh(
       `sudo sh -c '( sleep ${o.fuse}; pfctl -a ${o.anchor} -F all; echo "fuse fired at $(date +%T)" >> /tmp/pf-killswitch.log ) >/dev/null 2>&1 & echo $! > ${pidFile}'`,
     );
@@ -739,10 +747,11 @@ ${args.map((a) => `    <string>${a}</string>`).join("\n")}
     console.log("apply: 未启用保险丝（--fuse 0），撤销用 off");
   }
   console.log("\n演练：停掉核心 → 浏览器/curl 应全部失败 → 恢复核心 → 出口与之前一致 → confirm");
-  console.log("之后装守护：bun scripts/pf-killswitch.ts install（换订阅自动跟）");
+  console.log("之后装守护：node --experimental-strip-types scripts/pf-killswitch.ts install（换订阅自动跟）");
 }
 
-if (import.meta.main) {
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isEntry) {
   main().catch((e) => {
     console.error(`\n失败: ${e.message}`);
     process.exit(1);

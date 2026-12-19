@@ -10,8 +10,9 @@ HERE="${${(%):-%x}:A:h}"
 [[ -f "$HERE/claude-guard.zsh" ]] || HERE="$HOME/xdw/easy_proxy_rules/claude-guard"
 LIB="$HERE/claude-guard.zsh"
 MJS="$HERE/config-check.mjs"
-NODE="/opt/homebrew/bin/node"
-[[ -x "$NODE" ]] || NODE="$(command -v node 2>/dev/null)"
+NODE="${CLAUDE_GUARD_NODE:-$(command -v node 2>/dev/null)}"
+[[ -x "$NODE" ]] || NODE="/opt/homebrew/bin/node"
+[[ -x "$NODE" ]] || NODE="/usr/local/bin/node"
 if [[ ! -x "$NODE" ]]; then
   print -u2 -r -- "selftest: 找不到 node，config-check 相关用例无法运行"
   exit 1
@@ -82,7 +83,13 @@ colo=HKG
 loc=HK
 EOF
 printf '{"country_code":"JP","city":"Tokyo","asn":2914,"isp":"NTT Communications","timezone":"Asia\\/Tokyo"}\n' > "$FX/geo-ok.json"
+printf '{"country_code":"US","city":"Los Angeles","asn":7922,"isp":"Comcast Cable","timezone":"America\\/Los_Angeles"}\n' > "$FX/geo-us.json"
 printf '{"country_code":"HK","city":"Hong Kong","asn":20473,"isp":"Vultr Holdings","timezone":"Asia\\/Hong_Kong"}\n' > "$FX/geo-bad.json"
+cat > "$FX/trace-us.txt" <<'EOF'
+ip=203.0.113.7
+colo=LAX
+loc=US
+EOF
 
 # 配置夹具：故意用紧凑单行 JSON，顺带回归「逐键正则」那个曾修过的 bug
 mkcfg() { mkdir -p "$FX/cfg/$1"; printf '%s\n' "$2" > "$FX/cfg/$1/settings.json"; }
@@ -329,6 +336,29 @@ if [[ "$chk_ok" == *"100 / 100"* && "$chk_ok" == *"🟢 优秀"* ]]; then
   ok "健康夹具 -> 100 / 100 · 🟢 优秀"
 else
   bad "健康夹具评分异常：$(print -r -- "$chk_ok" | grep -E '100|🟢|🟠|🔴|^-|^  · -' | tr '\n' ' ')"
+fi
+
+tz_cache="$FX/exit-tz-us"
+chk_us=$(run_clean PATH="$FX/check-bin:$PATH" LIB="$LIB" \
+  CLAUDE_CONFIG_DIR="$FX/cfg/only-proxy" \
+  CLAUDE_GUARD_NODE="$NODE" \
+  CLAUDE_EXIT_TZ_FILE="$tz_cache" \
+  CLAUDE_EXIT_IP_SERVICES="file://$FX/ip-ok.txt" \
+  CLAUDE_ALLOWED_IPS_FILE="$FX/allow-ok.txt" \
+  CLAUDE_API_MOCK_CODE="401" \
+  CLAUDE_WEB_PROBE_URL="file://$FX/robots.txt" \
+  CLAUDE_TRACE_URL="file://$FX/trace-us.txt" \
+  CLAUDE_GEO_URL="file://$FX/geo-us.json" \
+  CLAUDE_EXIT_LOG_FILE="$FX/exit-healthy.log" \
+  /bin/zsh -f -c '
+    source "$LIB" 2>/dev/null
+    typeset -g _CG_TZ=auto _CG_RULE_PORT=0 _CG_MIHOMO="$1"
+    claude-check && printf "EFFECTIVE_TZ=%s\n" "$(_claude_effective_tz)"
+  ' -- "$FX/mihomo-empty.yaml" 2>&1)
+if [[ "$chk_us" == *"100 / 100"* && "$chk_us" == *"EFFECTIVE_TZ=America/Los_Angeles"* && -f "$tz_cache" && "$(stat -f '%Lp' "$tz_cache")" == "600" ]]; then
+  ok "TZ=auto 跨国自适应（US 出口 -> 100 / 100 且缓存 America/Los_Angeles 权限 600）"
+else
+  bad "TZ=auto 跨国自适应异常：$(print -r -- "$chk_us" | grep -E '100|EFFECTIVE_TZ|矛盾' | tr '\n' ' ')"
 fi
 
 chk_bad=$(run_check 403 "$FX/trace-bad.txt" "$FX/geo-bad.json" "$FX/exit-flapping.log")

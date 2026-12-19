@@ -5,21 +5,25 @@ flclash-private.js
 
 # 真实住宅出口 IP 不进公开仓库（模板见 claude-guard/allowed-exit-ips.example）
 claude-guard/allowed-exit-ips
-# 出口稳定性日志（运行时记录真实出口 IP 与时间戳）
+# 出口稳定性日志与自动探测的出口时区缓存（运行时生成）
 claude-guard/.exit-ip.log
+claude-guard/.exit-tz
 
 # 敏感值清单（由 scripts/sync-sensitive.mjs 生成，内容即真实地址/凭据）
 .sensitive-patterns
 
-# 本地仓库备份，别误提交
+# 本地备份与临时副本，一律不入库
 *.bundle
+*.bak
+*.bak*
+*~
+.DS_Store
 
-# DoH 覆写工具的备份：含 Clash Party 真实订阅/节点配置，不进仓库
+# 备份目录：含本地真实订阅/节点配置或临时副本，不进仓库
 backups/
 
 # 本地实测产物：订阅原文、可用节点清单、探针脚本与 GeoIP 数据库
-# 含真实节点地址，且 GeoIP 二进制 1.5MB，不进仓库
 .nodeprobe/
 
-# 工作区记忆：含真实出口 IP、设备 ID 与本地运维细节
-.workbuddy/memory/
+# 本地 AI / IDE 工作区状态与记忆（含真实出口 IP、设备 ID 与本地运维细节）
+.workbuddy/

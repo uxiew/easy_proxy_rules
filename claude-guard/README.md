@@ -12,9 +12,9 @@ Claude Code 终端代理守卫与多维环境体检工具，默认采用 **fail-
 | 文件 | 作用 | 修改后如何生效 |
 | --- | --- | --- |
 | [`claude-guard.zsh`](claude-guard.zsh) | 函数库：`claude` / `claude-check` / `claude-guard-allow` / `claude-guard-info` / `claude-guard-reload` | 新开终端或 `source ~/.zshrc` |
-| [`guard.conf`](guard.conf) | 集中配置：端口、规则端口、时区、超时、IP 服务、探测开关、日志与脚本路径 | `claude-guard-reload` 或新开终端 |
-| `allowed-exit-ips` | 出口 IP 白名单，一行一个 IPv4（不进 git，首次从 [`allowed-exit-ips.example`](allowed-exit-ips.example) 复制） | 立即生效（每次检查实时读取） |
-| `.exit-ip.log` | 放行出口日志（`600` 权限，超 200 行自动裁剪保留最近 100 条，已入 `.gitignore`） | 自动记录，供 24h 稳定性统计 |
+| [`guard.conf`](guard.conf) | 集中配置：端口、规则端口、时区（默认 `auto`）、超时、IP 服务、探测开关、日志与脚本路径 | `claude-guard-reload` 或新开终端 |
+| `allowed-exit-ips` | 出口 IP 白名单，一行一个 IPv4（不进 git，首次从 [`allowed-exit-ips.example`](allowed-exit-ips.example) 复制或执行 `claude-guard-allow`） | 立即生效（每次检查实时读取） |
+| `.exit-ip.log` / `.exit-tz` | 放行出口日志与出口 IANA 时区缓存（均为 `600` 权限，已入 `.gitignore`） | 自动记录，供 24h 稳定性与 `TZ=auto` 零延迟注入 |
 | [`config-check.mjs`](config-check.mjs) | 合并全部生效配置层，判定是否「仅设置了代理」 | 立即生效 |
 | [`zshrc.snippet`](zshrc.snippet) | `~/.zshrc` 加载器片段（带起止标记） | 重新执行 `install.sh` |
 | [`install.sh`](install.sh) / [`uninstall.sh`](uninstall.sh) | 幂等安装 / 卸载 `~/.zshrc` 加载块 | — |
@@ -104,16 +104,16 @@ command claude ...                  # 跳过 zsh 守卫直接启动（仍受 set
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PORT` / `HOST` | `7865` / `127.0.0.1` | 住宅入口监听地址；修改需同步更新 `settings.json` 与 mihomo 覆写 |
+| `PORT` / `HOST` | `7865` / `127.0.0.1` | 专用入口监听地址；修改需同步更新 `settings.json` 与 mihomo 覆写 |
 | `RULE_PORT` | `7890` | 规则分流端口，仅 `claude-check` 用于跨端口出口比对；设 `0` 跳过 |
-| `TZ` | `Asia/Tokyo` | 注入给 `claude` 的时区，应与住宅出口所在地一致 |
+| `TZ` | `auto` | 默认 `auto` 自动跟随出口 IP 所在地时区（经 `claude-guard-allow` / `claude-check` 缓存至 `.exit-tz`，任意国家出口免手改）；也可显式填 `America/Los_Angeles` / `Asia/Tokyo` 等 |
 | `IP_SERVICES` | `ipify / ifconfig.me / icanhazip` | 空格分隔，串行短路查询 |
 | `TIMEOUT_MAIN` / `TIMEOUT_BACKUP` | `6` / `3` | 主/备用 IP 查询总超时（秒） |
 | `CONNECT_TIMEOUT` | `3` | 连接阶段超时（秒），**勿低于 3**（`curl` 将代理 CONNECT 隧道计入连接阶段） |
 | `ALLOWED_IPS_FILE` | `allowed-exit-ips` | 白名单文件路径（相对本目录或绝对路径） |
 | `CONFIG_CHECK` | `config-check.mjs` | 配置层合并检查脚本路径 |
 | `EXIT_LOG_FILE` | `.exit-ip.log` | 放行出口日志路径（用于 24h 稳定性统计） |
-| `NODE_BIN` | `/opt/homebrew/bin/node` | 运行 `config-check.mjs` 的 Node 路径；留空则从 `PATH` 查找 |
+| `NODE_BIN` | `（空，自动从 PATH 探测）` | 运行 `config-check.mjs` 的 Node 路径；仅在非标准安装路径下需手动指定 |
 | `MIHOMO_CONFIG` | `~/Library/Application Support/mihomo-party/work/config.yaml` | 仅 `claude-check` 读取 DNS `enhanced-mode` 用 |
 | `CHECK_API` | `1` | 设为 `1` 时启动路径并行探测 `/v1/models`（403 拦截） |
 | `CHECK_IPV6` | `1` | 设为 `1` 时启动路径检查公网 IPv6；设 `0` 仅在 `claude-check` 中检查 |

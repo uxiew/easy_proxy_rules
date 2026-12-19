@@ -913,38 +913,38 @@
     <section class="preset-strip" aria-label="常用场景预设">
       <button type="button" class="preset-card active" data-preset="desktop-self">
         <div class="preset-card-title">
-          <span>1. 桌面自备静态家宽</span>
-          <span class="badge badge-primary">默认推荐</span>
+          <span>1. 自备家宽 / 独享 VPS</span>
+          <span class="badge badge-primary">任意国家</span>
         </div>
-        <div class="preset-card-desc">AI 严格锁定单台自备家宽（经前置亚洲跳板），断链即 REJECT，开窄 TUN + 7865 专用口</div>
-      </button>
-      <button type="button" class="preset-card" data-preset="desktop-sub">
-        <div class="preset-card-title">
-          <span>2. 订阅自带家宽锁定</span>
-          <span class="badge badge-emerald">免填凭据</span>
-        </div>
-        <div class="preset-card-desc">不写 nodes，按节点名唯一片段锁定订阅下发的家宽节点，自动补齐前置亚洲跳板</div>
-      </button>
-      <button type="button" class="preset-card" data-preset="overseas-direct">
-        <div class="preset-card-title">
-          <span>3. 海外本机直连网关</span>
-          <span class="badge badge-amber">strip 省一跳</span>
-        </div>
-        <div class="preset-card-desc">人在海外且本机直连家宽网关干净可达：inject 设为 strip，自动省去前置亚洲测速组</div>
+        <div class="preset-card-desc">AI 锁定单台自备家宽或独享干净 VPS（US/JP/SG/EU 均可，洲际跳板自动匹配），断链即 REJECT</div>
       </button>
       <button type="button" class="preset-card" data-preset="no-residential">
         <div class="preset-card-title">
-          <span>4. 无家宽纯机场模式</span>
-          <span class="badge badge-primary">AI 退回机场</span>
+          <span>2. 纯机场无家宽模式</span>
+          <span class="badge badge-emerald">零额外成本</span>
         </div>
-        <div class="preset-card-desc">residential.enabled=false：不建住宅与前置两组，AI / 7865 / 进程规则自动改投机场 AI 组</div>
+        <div class="preset-card-desc">residential.enabled=false：无需购买家宽，Claude / GPT / Gemini 自动走剔除香港的机场 AI 组</div>
+      </button>
+      <button type="button" class="preset-card" data-preset="desktop-sub">
+        <div class="preset-card-title">
+          <span>3. 订阅家宽 / 动态家宽池</span>
+          <span class="badge badge-emerald">免填凭据</span>
+        </div>
+        <div class="preset-card-desc">收编订阅自带多台家宽或动态池（pinOnly=false + prefer 地区优先），也支持填 primary 锁单台</div>
+      </button>
+      <button type="button" class="preset-card" data-preset="overseas-direct">
+        <div class="preset-card-title">
+          <span>4. 海外本机直连网关</span>
+          <span class="badge badge-amber">strip 省一跳</span>
+        </div>
+        <div class="preset-card-desc">人在海外且本机直连家宽/VPS 网关干净可达：inject 设为 strip，自动省去前置跳板测速组</div>
       </button>
       <button type="button" class="preset-card" data-preset="mobile-flclash">
         <div class="preset-card-title">
           <span>5. 手机 FlClash 私有构建</span>
           <span class="badge badge-emerald">移动端</span>
         </div>
-        <div class="preset-card-desc">生成 flclash-credentials.json：注入家宽节点并锁定首台，自动跳过桌面窄 TUN 与监听端口</div>
+        <div class="preset-card-desc">生成 flclash-credentials.json：注入任意国家家宽或无家宽规则，自动跳过桌面窄 TUN 与监听口</div>
       </button>
     </section>
 
@@ -1016,8 +1016,8 @@
                 <span>锁定主力节点名</span>
                 <span class="field-key">residential.primary</span>
               </label>
-              <input id="cfgResiPrimary" type="text" class="input mono" placeholder="如 🏠IP-JP（留空且填了 nodes 时自动锁第一台）" />
-              <div class="field-hint">完整匹配优先，其次唯一子串命中；命中 0 台或多台按 pinMiss 处理</div>
+              <input id="cfgResiPrimary" type="text" class="input mono" placeholder="如 🏠IP-US / My-Clean-VPS（留空且填了 nodes 自动锁首台）" />
+              <div class="field-hint">任意国家家宽或自建独享 VPS 均可；完整匹配优先，其次唯一子串命中</div>
             </div>
 
             <div class="field">
@@ -1034,10 +1034,10 @@
 
             <div class="field">
               <label class="field-label" for="cfgResiPrefer">
-                <span>未锁定时首选国家正则</span>
+                <span>未锁定时首选地区正则</span>
                 <span class="field-key">residential.prefer</span>
               </label>
-              <input id="cfgResiPrefer" type="text" class="input mono" placeholder="如 JP 或 日本|东京（仅未严格锁定时重排组首）" />
+              <input id="cfgResiPrefer" type="text" class="input mono" placeholder="如 US 或 SG|JP（仅 pinOnly=false 多节点时重排组首）" />
               <div class="field-hint">只把匹配节点排到 REJECT 之前作默认选中项，不淘汰其余住宅节点</div>
             </div>
 
@@ -1081,14 +1081,29 @@
           <div class="toggle-row" id="rowAiStrict">
             <div class="toggle-info">
               <div class="toggle-title">
-                <span>核心 AI 官方域名与 Anthropic IP 段走住宅（aiStrict）</span>
+                <span>Claude / ChatGPT 核心域名与 Anthropic IP 段走住宅（aiStrict）</span>
                 <span class="field-key">residential.aiStrict</span>
                 <span class="badge badge-primary" id="badgeAiStrictLinked" style="display:none;">由 allAI 强制联动开启</span>
               </div>
-              <div class="field-hint">涵盖 ai-strict.list（主站 + Turnstile 验证 + 遥测）、Anthropic IPv4/ASN 及 IPv6 快速 REJECT 回退闸门</div>
+              <div class="field-hint">涵盖 ai-strict.list + MetaCubeX anthropic/openai 双层规则集（含人机验证与遥测）、Anthropic IPv4/ASN 及 IPv6 快速 REJECT 闸门</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="cfgResiAiStrict" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row" id="rowGeminiResi">
+            <div class="toggle-info">
+              <div class="toggle-title">
+                <span>Gemini 与 Google AI 全链路一并走住宅出口（geminiToResidential）</span>
+                <span class="field-key">residential.geminiToResidential</span>
+                <span class="badge badge-primary" id="badgeGeminiLinked" style="display:none;">由 allAI 强制联动开启</span>
+              </div>
+              <div class="field-hint">默认关闭走无 HK/OT 的机场 AI 组省流；无限流量静态家宽推荐开启，将 Gemini / AI Studio / Google 鉴权与窄 TUN IPv4 段原子锁定至住宅出口</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="cfgResiGemini" />
               <span class="slider"></span>
             </label>
           </div>
@@ -1099,7 +1114,7 @@
                 <span>全量泛 AI 规则集一刀切走住宅（allAI）</span>
                 <span class="field-key">residential.allAI</span>
               </div>
-              <div class="field-hint">开启后会自动联动启用 aiStrict；注意 forAI 含 Google/YouTube 相关域名，按 GB 计费的家宽请勿开启</div>
+              <div class="field-hint">开启后会自动联动启用 aiStrict 与 geminiToResidential；按 GB 计费的家宽请勿开启</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="cfgResiAllAI" />
@@ -1123,7 +1138,7 @@
 
           <div class="panel-header" style="margin-top:6px; margin-bottom:2px;">
             <h3 class="panel-title" style="font-size:13.5px;">上游前置跳板链（residential.upstream）</h3>
-            <span class="field-key">本机 → 机场亚洲跳板 → 住宅落地 IP</span>
+            <span class="field-key">本机 → 洲际自适应机场跳板 → 独立出口 IP</span>
           </div>
 
           <div class="toggle-row">
@@ -1132,7 +1147,7 @@
                 <span>启用上游前置跳板组</span>
                 <span class="field-key">residential.upstream.enabled</span>
               </div>
-              <div class="field-hint">人在国内直连海外家宽网关极易被阻断或触发 RST，默认通过机场亚洲节点中转；关闭将自动联动停用 inject</div>
+              <div class="field-hint">人在国内直连海外家宽网关极易被阻断或触发 RST，默认通过同洲机场节点中转；关闭将自动联动停用 inject</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="cfgUpEnabled" checked />
@@ -1141,6 +1156,21 @@
           </div>
 
           <div class="field-grid">
+            <div class="field">
+              <label class="field-label" for="cfgUpRegion">
+                <span>跳板洲际匹配策略</span>
+                <span class="field-key">upstream.region</span>
+              </label>
+              <select id="cfgUpRegion" class="select">
+                <option value="auto">'auto'（按出口节点地区自动匹配亚洲/美洲/欧洲跳板，默认）</option>
+                <option value="asia">'asia'（固定走亚洲机场节点跳板）</option>
+                <option value="americas">'americas'（固定走美洲机场节点跳板）</option>
+                <option value="europe">'europe'（固定走欧洲机场节点跳板）</option>
+                <option value="global">'global'（全地区可用机场节点均可作跳板）</option>
+              </select>
+              <div class="field-hint">US 家宽自动配美洲跳板免绕路；若单洲机场无对应洲节点会自动放宽至全地区跳板</div>
+            </div>
+
             <div class="field">
               <label class="field-label" for="cfgUpInject">
                 <span>dialer-proxy 注入策略</span>
@@ -1161,7 +1191,7 @@
                 <span class="field-key">upstream.group</span>
               </label>
               <input id="cfgUpGroup" type="text" class="input" value="前置-亚洲" />
-              <div class="field-hint">url-test 自动择优，tolerance 200ms 防止跳板频繁切换掐断长连接</div>
+              <div class="field-hint">保持默认时，auto 模式会按实际洲际自动命名为 前置-亚洲 / 前置-美洲 / 前置-欧洲</div>
             </div>
           </div>
         </section>
@@ -1169,8 +1199,8 @@
         <!-- Tab 2: Residential Nodes One-Line Parser & Manager -->
         <section class="panel config-section" id="sec-nodes">
           <div class="panel-header">
-            <h2 class="panel-title">住宅节点凭据管理（residential.nodes）</h2>
-            <span class="field-key">支持服务商一行串自动解析或结构化录入</span>
+            <h2 class="panel-title">自备家宽 / 独享节点管理（residential.nodes）</h2>
+            <span class="field-key">支持任意国家服务商一行串解析或结构化录入</span>
           </div>
 
           <div class="field">
@@ -1178,18 +1208,18 @@
               <span>粘贴服务商导出的一行代理串（支持多行批量导入）</span>
               <span class="field-key">parseProxyNode() 同源解析</span>
             </label>
-            <textarea id="oneLineInput" rows="3" class="textarea mono" placeholder="支持格式示例（每行一条，末尾可加 #🏠IP-JP 指定名称）：&#10;203.0.113.10:7012:demo_user:demo_pass#🏠IP-JP&#10;socks5:198.51.100.22:1080:demo_user:demo_pass#🏠IP-US"></textarea>
+            <textarea id="oneLineInput" rows="3" class="textarea mono" placeholder="支持任意国家静态/动态家宽（末尾加 #名称 方便自动匹配同洲跳板）：&#10;203.0.113.10:7012:demo_user:demo_pass#🏠IP-US&#10;socks5://demo_user:demo_pass@198.51.100.22:1080#🏠IP-SG"></textarea>
             <div class="inline-add-bar" style="margin-top:4px;">
               <button type="button" class="btn btn-primary btn-sm" id="btnParseOneLine">解析并加入节点列表</button>
-              <button type="button" class="btn btn-sm" id="btnFillDemoNode">填入演示家宽节点</button>
-              <span class="field-hint" id="parseFeedback">桌面与手机共用同一字段，脚本自动补齐 dialer-proxy</span>
+              <button type="button" class="btn btn-sm" id="btnFillDemoNode">填入演示节点</button>
+              <span class="field-hint" id="parseFeedback">桌面与手机共用同一字段，脚本自动按地区补齐前置跳板</span>
             </div>
           </div>
 
           <div class="field-grid" style="padding-top:6px; border-top:1px solid var(--border);">
             <div class="field">
               <label class="field-label" for="nodeName"><span>节点名称</span></label>
-              <input id="nodeName" type="text" class="input mono" placeholder="🏠IP-JP（需命中住宅正则）" />
+              <input id="nodeName" type="text" class="input mono" placeholder="如 🏠IP-US / 🏠IP-SG / My-VPS" />
             </div>
             <div class="field">
               <label class="field-label" for="nodeType"><span>协议类型</span></label>
@@ -1216,8 +1246,12 @@
               <input id="nodePass" type="text" class="input mono" placeholder="password" />
             </div>
           </div>
-          <div>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
             <button type="button" class="btn btn-sm" id="btnAddStructuredNode">+ 手动添加结构化节点</button>
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; color:var(--text-secondary);">
+              <input type="checkbox" id="chkRememberPasswords" />
+              <span>在当前浏览器本地记住节点密码（默认关闭，防同源 localStorage 明文落盘）</span>
+            </label>
           </div>
 
           <div class="list-box" id="resiNodesList"></div>
@@ -1248,7 +1282,7 @@
 
           <div style="padding-top:10px; border-top:1px solid var(--border);">
             <div class="field-label" style="margin-bottom:6px;">
-              <span>按进程名 / 路径正则 / Android 包名分流（内置 17 条可按需停用或追加）</span>
+              <span>按进程名 / 路径正则 / Android 包名分流（内置 23 条涵盖 Claude / ChatGPT / Codex / Gemini 全家桶，可按需停用或追加）</span>
               <span class="field-key">appProxy.processes</span>
             </div>
             <div class="inline-add-bar" style="margin-bottom:8px;">
@@ -1698,6 +1732,39 @@
       };
 
       var DEFAULT_PATTERN = '🏠|IP-|家宽|住宅|静态|[Rr]esi|RESI|[Ss]tatic|STATIC|[Ii][Ss][Pp]';
+      var DEFAULT_UPSTREAM_FILTER = [
+        '日本|(?:^|[^A-Za-z])(?:JP|JPN|Japan|Tokyo|Osaka)(?:[^A-Za-z]|$)|🇯🇵|東京|东京|大阪|埼玉|川崎|横浜|横滨|名古屋',
+        '港|(?:^|[^A-Za-z])(?:HK|HKG)(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])Hong|🇭🇰',
+        '台湾|台灣|台北|台中|台南|高雄|(?:^|[^仙台])台|(?:^|[^A-Za-z])(?:TW|Taiwan|Taipei)(?:[^A-Za-z]|$)|🇹🇼',
+        '韩国|韓國|韩|韓|首尔|首爾|仁川|春川|釜山|🇰🇷|(?:^|[^A-Za-z])(?:KR|KOR|Korea|Seoul)(?:[^A-Za-z]|$)',
+        '新加坡|狮城|獅城|(?:^|[^A-Za-z])(?:SG|SGP|Singapore)(?:[^A-Za-z]|$)|🇸🇬',
+        '越南|(?:^|[^A-Za-z])(?:VN|Viet|Vietnam)(?:[^A-Za-z]|$)|🇻🇳',
+        '马来|吉隆坡|Malaysia|🇲🇾',
+        '泰国|(?:^|[^A-Za-z])(?:TH|Thai|Thailand)(?:[^A-Za-z]|$)|🇹🇭',
+        '菲律宾|(?:^|[^A-Za-z])(?:PH|Philippines)(?:[^A-Za-z]|$)|🇵🇭'
+      ].join('|');
+      var DEFAULT_AI_ROUTE_ADDRESS = [
+        '223.5.5.5/32',
+        '119.29.29.29/32',
+        '198.18.0.0/16',
+        '160.79.104.0/21',
+        '2607:6bc0::/32'
+      ];
+      var DEFAULT_ROUTE_ADDRESS = [
+        '142.250.0.0/15',
+        '172.217.0.0/16',
+        '172.253.0.0/16',
+        '216.58.0.0/16',
+        '74.125.0.0/16',
+        '108.177.0.0/17',
+        '64.233.160.0/19',
+        '72.14.192.0/18',
+        '173.194.0.0/16',
+        '209.85.128.0/17',
+        '2001:4860::/32',
+        '2404:6800::/32',
+        '2607:f8b0::/32'
+      ];
 
       var BUILTIN_PROCESSES = [
         { id: 'b1', group: '住宅出口', value: 'com.github.lingyan000.fluxdo', type: '' },
@@ -1707,16 +1774,22 @@
         { id: 'b5', group: '住宅出口', value: 'com.anthropic.claude', type: '' },
         { id: 'b6', group: '住宅出口', value: '^/Applications/Claude\\.app/', type: 'path-regex' },
         { id: 'b7', group: '住宅出口', value: '^/opt/homebrew/(bin/claude$|Caskroom/claude-code)', type: 'path-regex' },
-        { id: 'b8', group: '住宅出口', value: '^/Applications/ChatGPT\\.app/', type: 'path-regex' },
-        { id: 'b9', group: 'AI', value: '^/Applications/Antigravity\\.app/', type: 'path-regex' },
-        { id: 'b10', group: 'AI', value: '^/opt/homebrew/bin/agy', type: 'path-regex' },
-        { id: 'b11', group: 'AI', value: '^/opt/homebrew/Caskroom/devin-cli/', type: 'path-regex' },
-        { id: 'b12', group: 'US', value: '^/Applications/Cue\\.app/', type: 'path-regex' },
-        { id: 'b13', group: 'US', value: 'com.transferwise.android', type: '' },
-        { id: 'b14', group: 'US', value: 'com.twitter.android', type: '' },
-        { id: 'b15', group: 'US', value: 'com.squareup.cash', type: '' },
-        { id: 'b16', group: 'US', value: 'net.quetta.browser', type: '' },
-        { id: 'b17', group: 'US', value: 'ai.manus.agents', type: '' }
+        { id: 'b8', group: '住宅出口', value: '^(/usr/local/bin/claude$|/Users/[^/]+/\\.(local/(bin/claude$|share/claude/)|claude/local/))', type: 'path-regex' },
+        { id: 'b9', group: '住宅出口', value: '^/Applications/ChatGPT\\.app/', type: 'path-regex' },
+        { id: 'b10', group: '住宅出口', value: '^/Applications/ChatGPT Atlas\\.app/', type: 'path-regex' },
+        { id: 'b11', group: '住宅出口', value: '^(/opt/homebrew/(bin/codex$|Caskroom/codex)|/usr/local/bin/codex$|/Users/[^/]+/\\.local/bin/codex$)', type: 'path-regex' },
+        { id: 'b12', group: 'AI', value: 'com.google.android.apps.bard', type: '' },
+        { id: 'b13', group: 'AI', value: '^/Applications/Gemini\\.app/', type: 'path-regex' },
+        { id: 'b14', group: 'AI', value: '^(/opt/homebrew/bin/gemini$|/usr/local/bin/gemini$|/Users/[^/]+/\\.local/bin/gemini$)', type: 'path-regex' },
+        { id: 'b15', group: 'AI', value: '^/Applications/Antigravity\\.app/', type: 'path-regex' },
+        { id: 'b16', group: 'AI', value: '^/opt/homebrew/bin/agy', type: 'path-regex' },
+        { id: 'b17', group: 'AI', value: '^/opt/homebrew/Caskroom/devin-cli/', type: 'path-regex' },
+        { id: 'b18', group: 'US', value: '^/Applications/Cue\\.app/', type: 'path-regex' },
+        { id: 'b19', group: 'US', value: 'com.transferwise.android', type: '' },
+        { id: 'b20', group: 'US', value: 'com.twitter.android', type: '' },
+        { id: 'b21', group: 'US', value: 'com.squareup.cash', type: '' },
+        { id: 'b22', group: 'US', value: 'net.quetta.browser', type: '' },
+        { id: 'b23', group: 'US', value: 'ai.manus.agents', type: '' }
       ];
 
       function createDefaultState() {
@@ -1733,11 +1806,15 @@
             nodePattern: DEFAULT_PATTERN,
             escapeToAI: false,
             aiStrict: true,
+            geminiToResidential: false,
             allAI: false,
             upstream: {
               enabled: true,
+              region: 'auto',
               group: '前置-亚洲',
-              inject: true
+              inject: true,
+              allowHttp: true,
+              filter: DEFAULT_UPSTREAM_FILTER
             }
           },
           ports: [
@@ -1753,6 +1830,8 @@
           narrowTun: {
             enabled: true,
             includeAI: true,
+            aiRouteAddress: DEFAULT_AI_ROUTE_ADDRESS.slice(),
+            routeAddress: DEFAULT_ROUTE_ADDRESS.slice(),
             stack: 'Mixed'
           },
           regionPriority: {
@@ -1780,6 +1859,7 @@
         exportFormat: 'yaml',
         minimalDiff: true,
         maskSecrets: false,
+        rememberPasswords: false,
         activePreset: 'desktop-self',
         theme: 'light'
       };
@@ -2084,9 +2164,59 @@
 
       function safeSaveLocal() {
         try {
-          localStorage.setItem('smart_js_visual_cfg_v1', JSON.stringify(state));
+          var persistCopy = JSON.parse(JSON.stringify(state));
+          if (!ui.rememberPasswords && persistCopy.residential && Array.isArray(persistCopy.residential.nodes)) {
+            persistCopy.residential.nodes.forEach(function (n) {
+              if (n && typeof n === 'object') delete n.password;
+            });
+          }
+          localStorage.setItem('smart_js_visual_cfg_v1', JSON.stringify(persistCopy));
+          localStorage.setItem('smart_js_remember_passwords', ui.rememberPasswords ? '1' : '0');
           localStorage.setItem('smart_js_visual_theme', ui.theme);
         } catch (e) {}
+      }
+
+      function normalizeSavedState(parsed) {
+        var next = createDefaultState();
+        if (!parsed || typeof parsed !== 'object') return next;
+        if (parsed.mode === 'clash' || parsed.mode === 'flclash') next.mode = parsed.mode;
+        if (parsed.residential && typeof parsed.residential === 'object') {
+          var pr = parsed.residential;
+          var pu = pr.upstream && typeof pr.upstream === 'object' ? pr.upstream : {};
+          next.residential = Object.assign(next.residential, pr, {
+            nodes: Array.isArray(pr.nodes) ? pr.nodes : next.residential.nodes,
+            upstream: Object.assign(next.residential.upstream, pu)
+          });
+        }
+        if (Array.isArray(parsed.ports)) next.ports = parsed.ports;
+        if (Array.isArray(parsed.removedBuiltinIds)) next.removedBuiltinIds = parsed.removedBuiltinIds;
+        if (Array.isArray(parsed.customProcesses)) next.customProcesses = parsed.customProcesses;
+        if (parsed.traffic && typeof parsed.traffic === 'object') {
+          next.traffic = Object.assign(next.traffic, parsed.traffic);
+        }
+        if (Array.isArray(parsed.aiStaticToAI)) next.aiStaticToAI = parsed.aiStaticToAI;
+        if (parsed.narrowTun && typeof parsed.narrowTun === 'object') {
+          next.narrowTun = Object.assign(next.narrowTun, parsed.narrowTun, {
+            aiRouteAddress: Array.isArray(parsed.narrowTun.aiRouteAddress) ? parsed.narrowTun.aiRouteAddress : next.narrowTun.aiRouteAddress,
+            routeAddress: Array.isArray(parsed.narrowTun.routeAddress) ? parsed.narrowTun.routeAddress : next.narrowTun.routeAddress
+          });
+        }
+        if (parsed.regionPriority && typeof parsed.regionPriority === 'object') {
+          var prp = parsed.regionPriority;
+          var pt = prp.targets && typeof prp.targets === 'object' ? prp.targets : {};
+          next.regionPriority = Object.assign(next.regionPriority, prp, {
+            targets: {
+              AUTO: Array.isArray(pt.AUTO) ? pt.AUTO : next.regionPriority.targets.AUTO,
+              AI: Array.isArray(pt.AI) ? pt.AI : next.regionPriority.targets.AI
+            }
+          });
+        }
+        if (parsed.webrtcGuard && typeof parsed.webrtcGuard === 'object') {
+          next.webrtcGuard = Object.assign(next.webrtcGuard, parsed.webrtcGuard);
+        }
+        if (typeof parsed.keepSubGroups === 'boolean') next.keepSubGroups = parsed.keepSubGroups;
+        if (typeof parsed.modeGuard === 'boolean') next.modeGuard = parsed.modeGuard;
+        return next;
       }
 
       function safeLoadLocal() {
@@ -2095,11 +2225,12 @@
           if (t === 'dark' || t === 'light') {
             ui.theme = t;
           }
+          ui.rememberPasswords = localStorage.getItem('smart_js_remember_passwords') === '1';
           var raw = localStorage.getItem('smart_js_visual_cfg_v1');
           if (raw) {
             var parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object' && parsed.residential) {
-              state = Object.assign(createDefaultState(), parsed);
+              state = normalizeSavedState(parsed);
             }
           }
         } catch (e) {}
@@ -2194,15 +2325,17 @@
         if (!hp.port || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
           return { error: '端口不合法「' + (hp.port || '空') + '」（须为 1-65535）' };
         }
+        var autoName = false;
         if (!name) {
-          var shortHost = hp.host.length > 24 ? hp.host.slice(0, 24) + '…' : hp.host;
+          var shortHost = hp.host.length > 28 ? hp.host.slice(0, 28) + '…' : hp.host;
           name = '🏠IP-' + shortHost;
+          autoName = true;
         }
         var node = { name: name, type: type, server: hp.host, port: portNum };
         if (tls) node.tls = true;
         if (username) node.username = username;
         if (password) node.password = password;
-        return { node: node, note: note };
+        return { node: node, autoName: autoName, note: note };
       }
 
       // Live Dependency Reconciliation & Diagnostics (mirrors smart.js reconcileConfigDependencies)
@@ -2214,20 +2347,23 @@
         var up = resi.upstream;
 
         // Hard auto-linkages enforced on state
-        if (resi.allAI && !resi.aiStrict) {
-          resi.aiStrict = true;
-        }
         if (resi.allAI) {
+          if (!resi.aiStrict) resi.aiStrict = true;
+          if (!resi.geminiToResidential) resi.geminiToResidential = true;
           linkages.push({
-            text: 'allAI=true 强依赖 aiStrict 的 IPv6 快速回退闸门与人机验证同源规则 → 已联动锁定 aiStrict=true'
+            text: 'allAI=true → 已联动锁定 aiStrict=true 与 geminiToResidential=true（含 Anthropic/Google IPv6 快速回退闸门）'
           });
           if (resi.enabled !== false) {
             warnings.push({
-              text: 'allAI=true 会将整个 forAI（含 Google / YouTube 视频流）送进住宅出口，按流量计费的家宽极易耗尽额度',
+              text: 'allAI=true 会将整个泛 AI 规则集与 Google 全量流量送进住宅出口，按 GB 计费的家宽极易耗尽额度',
               fixLabel: '关闭 allAI',
               fixFn: function () { state.residential.allAI = false; syncAndRender(); }
             });
           }
+        } else if (resi.geminiToResidential && resi.enabled !== false) {
+          linkages.push({
+            text: 'geminiToResidential=true：Gemini + Google 账号鉴权 / API / 窄 TUN IPv4 段 + Gemini 客户端进程已原子切换至住宅出口'
+          });
         }
 
         if (!up.enabled && up.inject !== false) {
@@ -2245,11 +2381,11 @@
 
         if (resi.group !== '住宅出口') {
           linkages.push({
-            text: 'residential.group 已改为「' + resi.group + '」→ 内置 7865 端口与 8 条默认住宅进程规则在运行期自动同步迁移至新组名'
+            text: 'residential.group 已改为「' + resi.group + '」→ 内置 7865 端口与 11 条默认住宅进程规则在运行期自动同步迁移至新组名'
           });
         }
 
-        var reserved = ['DIRECT', 'REJECT', 'PASS', 'GLOBAL', 'MATCH', 'AUTO', 'AI', 'CATCH', 'ADS_FILTER', 'NSFW', 'US', 'JP', 'SG', 'KR', 'HK', 'TW', 'UK', 'DE', 'FR', 'CA', 'EU', 'OT'];
+        var reserved = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE', 'GLOBAL', 'MATCH', '🚀 全部节点', 'AUTO', 'AI', 'CATCH', 'ADS_FILTER', 'NSFW', 'US', 'JP', 'SG', 'KR', 'HK', 'TW', 'UK', 'DE', 'FR', 'CA', 'EU', 'OT'];
         if (!resi.group.trim() || reserved.indexOf(resi.group.trim().toUpperCase()) >= 0 || reserved.indexOf(resi.group.trim()) >= 0) {
           errors.push({
             text: 'residential.group「' + (resi.group || '空') + '」为空或与内置策略/地区组重名，运行期将强制回退为「住宅出口」',
@@ -2278,18 +2414,8 @@
             for (var i = 0; i < resi.nodes.length; i++) {
               var nd = resi.nodes[i];
               if (!re.test(nd.name)) {
-                warnings.push({
-                  text: '自备节点「' + nd.name + '」未命中当前 nodePattern，无法被收编进住宅组（建议名称加上 🏠 或 IP-）',
-                  fixLabel: '自动加 🏠 前缀',
-                  fixFn: (function (idx) {
-                    return function () {
-                      var oldName = state.residential.nodes[idx].name;
-                      var newName = '🏠' + oldName;
-                      state.residential.nodes[idx].name = newName;
-                      if (state.residential.primary === oldName) state.residential.primary = newName;
-                      syncAndRender();
-                    };
-                  })(i)
+                linkages.push({
+                  text: '自备独享节点「' + nd.name + '」未带 🏠/IP- 前缀：运行期已自动显式收编进住宅组并从普通地区/跳板组隔离（零自环、零日常流量偷跑）'
                 });
               }
             }
@@ -2368,7 +2494,7 @@
         }
 
         // Core auth domain check in aiStaticToAI
-        var coreDomains = ['claude.ai', 'api.anthropic.com', 'anthropic.com', 'chatgpt.com', 'openai.com', 'challenges.cloudflare.com', 'cursor.com', 'poe.com'];
+        var coreDomains = ['claude.ai', 'api.anthropic.com', 'anthropic.com', 'chatgpt.com', 'chat.com', 'openai.com', 'gemini.google.com', 'aistudio.google.com', 'challenges.cloudflare.com', 'auth0.openai.com', 'cursor.com', 'poe.com'];
         for (var sIdx = 0; sIdx < state.aiStaticToAI.length; sIdx++) {
           var ruleParts = state.aiStaticToAI[sIdx].split(',');
           var dom = (ruleParts[1] || '').trim().toLowerCase();
@@ -2412,11 +2538,25 @@
       }
 
       // Render dynamic SVG routing topology diagram
+      function inferDisplayUpstreamName() {
+        var up = state.residential.upstream;
+        if (up.group && up.group !== '前置-亚洲') return up.group;
+        var reg = up.region || 'auto';
+        if (reg === 'americas') return '前置-美洲';
+        if (reg === 'europe') return '前置-欧洲';
+        if (reg === 'global') return '前置-全球';
+        if (reg === 'asia') return '前置-亚洲';
+        var hint = [state.residential.primary, state.residential.prefer, (state.residential.nodes[0] && state.residential.nodes[0].name) || ''].join(' ');
+        if (/美国|美國|加拿大|🇺🇸|🇨🇦|(?:^|[^A-Za-z])(?:US|USA|CA|CAN|LAX|SJC|SFO|SEA|JFK)(?:[^A-Za-z]|$)/i.test(hint)) return '前置-美洲';
+        if (/英国|德国|法国|荷兰|欧洲|🇬🇧|🇩🇪|🇫🇷|🇪🇺|(?:^|[^A-Za-z])(?:UK|GB|DE|FR|NL|EU|CH)(?:[^A-Za-z]|$)/i.test(hint)) return '前置-欧洲';
+        return up.group || '前置-亚洲';
+      }
+
       function renderTopologySvg() {
         var resiOn = state.residential.enabled !== false;
         var isFlclash = state.mode === 'flclash';
         var resiName = state.residential.group || '住宅出口';
-        var upName = state.residential.upstream.group || '前置-亚洲';
+        var upName = inferDisplayUpstreamName();
         var useHop = resiOn && state.residential.upstream.enabled && state.residential.upstream.inject !== 'strip' && state.residential.upstream.inject !== false;
         var pinLabel = !resiOn
           ? '已停用 → 改投 AI 组'
@@ -2488,12 +2628,12 @@
 
           // Middle: Rule Engine
           '<rect x="218" y="64" width="186" height="136" rx="11" fill="' + cCard + '" stroke="' + cStroke + '" stroke-width="1.5"/>',
-          '<text x="232" y="86" fill="' + cText + '" font-size="12" font-weight="700">规则引擎 (mode: rule)</text>',
+          '<text x="232" y="86" fill="' + cText + '" font-size="12" font-weight="700">9 层规则引擎 (mode: rule)</text>',
           '<text x="232" y="106" fill="' + cAmber + '" font-size="10.5" font-weight="600">① ' + escapeHtml(gateLabel) + '</text>',
-          '<text x="232" y="126" fill="' + cSub + '" font-size="10.5">② 进程分流 (' + (17 - state.removedBuiltinIds.length + state.customProcesses.length) + ' 条有效)</text>',
-          '<text x="232" y="146" fill="' + cSub + '" font-size="10.5">③ aiStrict ' + (state.aiStaticToAI.length ? ('(静态拆 ' + state.aiStaticToAI.length + ' 条)') : '(零双 IP)') + '</text>',
-          '<text x="232" y="166" fill="' + cSub + '" font-size="10.5">④ 国内 ' + (state.traffic.domesticDirect ? 'GEOSITE,cn' : '基础直连') + ' / Apple ' + (state.traffic.appleDirect ? '直连' : '代理') + '</text>',
-          '<text x="232" y="186" fill="' + cSub + '" font-size="10.5">⑤ forAI / 全球代理 / CATCH</text>',
+          '<text x="232" y="126" fill="' + cSub + '" font-size="10.5">② 进程分流 (' + (BUILTIN_PROCESSES.length - state.removedBuiltinIds.length + state.customProcesses.length) + ' 条有效)</text>',
+          '<text x="232" y="146" fill="' + cSub + '" font-size="10.5">③ Claude/GPT→' + (resiOn ? '住宅' : 'AI') + ' · Gemini→' + (resiOn && (state.residential.geminiToResidential || state.residential.allAI) ? '住宅' : 'AI') + '</text>',
+          '<text x="232" y="166" fill="' + cSub + '" font-size="10.5">④ 广告拦截 → 国内/Apple ' + (state.traffic.appleDirect ? '直连' : '代理') + '</text>',
+          '<text x="232" y="186" fill="' + cSub + '" font-size="10.5">⑤ NSFW / GitHub / TG / 海外 .mrs</text>',
 
           // Right: Exits
           resiOn
@@ -2884,6 +3024,7 @@
         if (!minimal || r.nodePattern !== dr.nodePattern) { rOut.nodePattern = r.nodePattern; if (r.nodePattern !== dr.nodePattern) diffCount++; }
         if (!minimal || r.escapeToAI !== dr.escapeToAI) { rOut.escapeToAI = r.escapeToAI; if (r.escapeToAI !== dr.escapeToAI) diffCount++; }
         if (!minimal || r.aiStrict !== dr.aiStrict) { rOut.aiStrict = r.aiStrict; if (r.aiStrict !== dr.aiStrict) diffCount++; }
+        if (!minimal || r.geminiToResidential !== dr.geminiToResidential) { rOut.geminiToResidential = r.geminiToResidential; if (r.geminiToResidential !== dr.geminiToResidential) diffCount++; }
         if (!minimal || r.allAI !== dr.allAI) { rOut.allAI = r.allAI; if (r.allAI !== dr.allAI) diffCount++; }
         if (!minimal || r.nodes.length > 0) {
           rOut.nodes = r.nodes.map(cloneNode);
@@ -2895,6 +3036,10 @@
           upOut.enabled = r.upstream.enabled;
           if (r.upstream.enabled !== dr.upstream.enabled) diffCount++;
         }
+        if (!minimal || r.upstream.region !== dr.upstream.region) {
+          upOut.region = r.upstream.region;
+          if (r.upstream.region !== dr.upstream.region) diffCount++;
+        }
         if (!minimal || r.upstream.group !== dr.upstream.group) {
           upOut.group = r.upstream.group;
           if (r.upstream.group !== dr.upstream.group) diffCount++;
@@ -2902,6 +3047,14 @@
         if (!minimal || r.upstream.inject !== dr.upstream.inject) {
           upOut.inject = r.upstream.inject;
           if (r.upstream.inject !== dr.upstream.inject) diffCount++;
+        }
+        if (!minimal || r.upstream.allowHttp !== dr.upstream.allowHttp) {
+          upOut.allowHttp = r.upstream.allowHttp;
+          if (r.upstream.allowHttp !== dr.upstream.allowHttp) diffCount++;
+        }
+        if (!minimal || r.upstream.filter !== dr.upstream.filter) {
+          upOut.filter = r.upstream.filter;
+          if (r.upstream.filter !== dr.upstream.filter) diffCount++;
         }
         if (Object.keys(upOut).length > 0) rOut.upstream = upOut;
         if (Object.keys(rOut).length > 0) out.residential = rOut;
@@ -2988,6 +3141,16 @@
         if (!minimal || state.narrowTun.includeAI !== def.narrowTun.includeAI) {
           tunOut.includeAI = state.narrowTun.includeAI;
           if (state.narrowTun.includeAI !== def.narrowTun.includeAI) diffCount++;
+        }
+        var aiAddrDiff = JSON.stringify(state.narrowTun.aiRouteAddress) !== JSON.stringify(def.narrowTun.aiRouteAddress);
+        if (!minimal || aiAddrDiff) {
+          tunOut.aiRouteAddress = state.narrowTun.aiRouteAddress.slice();
+          if (aiAddrDiff) diffCount++;
+        }
+        var routeAddrDiff = JSON.stringify(state.narrowTun.routeAddress) !== JSON.stringify(def.narrowTun.routeAddress);
+        if (!minimal || routeAddrDiff) {
+          tunOut.routeAddress = state.narrowTun.routeAddress.slice();
+          if (routeAddrDiff) diffCount++;
         }
         if (!minimal || state.narrowTun.stack !== def.narrowTun.stack) {
           tunOut.stack = state.narrowTun.stack;
@@ -3163,33 +3326,44 @@
           modeBadge.textContent = isFlclash ? '手机端 FlClash 模式' : '桌面端 Clash Party 模式';
         }
 
+        function setInputIfBlurred(id, val) {
+          var el = document.getElementById(id);
+          if (el && document.activeElement !== el) el.value = val;
+        }
+
         document.getElementById('cfgMode').value = state.mode;
         document.getElementById('cfgResiEnabled').value = String(r.enabled);
-        document.getElementById('cfgResiPrimary').value = r.primary;
+        setInputIfBlurred('cfgResiPrimary', r.primary);
         document.getElementById('cfgResiPinMiss').value = r.pinMiss;
-        document.getElementById('cfgResiPrefer').value = r.prefer;
-        document.getElementById('cfgResiGroup').value = r.group;
-        document.getElementById('cfgResiPattern').value = r.nodePattern;
+        setInputIfBlurred('cfgResiPrefer', r.prefer);
+        setInputIfBlurred('cfgResiGroup', r.group);
+        setInputIfBlurred('cfgResiPattern', r.nodePattern);
         document.getElementById('cfgResiPinOnly').checked = !!r.pinOnly;
         document.getElementById('cfgResiAiStrict').checked = !!r.aiStrict;
         document.getElementById('cfgResiAiStrict').disabled = !!r.allAI;
         document.getElementById('badgeAiStrictLinked').style.display = r.allAI ? 'inline-flex' : 'none';
+        document.getElementById('cfgResiGemini').checked = !!r.geminiToResidential;
+        document.getElementById('cfgResiGemini').disabled = !!r.allAI;
+        document.getElementById('badgeGeminiLinked').style.display = r.allAI ? 'inline-flex' : 'none';
         document.getElementById('cfgResiAllAI').checked = !!r.allAI;
         document.getElementById('cfgResiEscape').checked = !!r.escapeToAI;
 
         document.getElementById('cfgUpEnabled').checked = !!r.upstream.enabled;
+        var upRegionSel = document.getElementById('cfgUpRegion');
+        upRegionSel.disabled = !r.upstream.enabled;
+        upRegionSel.value = r.upstream.region || 'auto';
         var upInjectSel = document.getElementById('cfgUpInject');
         upInjectSel.disabled = !r.upstream.enabled;
         upInjectSel.value = r.upstream.inject === true || r.upstream.inject === 'fill'
           ? 'true'
           : String(r.upstream.inject);
-        document.getElementById('cfgUpGroup').value = r.upstream.group;
+        setInputIfBlurred('cfgUpGroup', r.upstream.group);
         document.getElementById('cfgUpGroup').disabled = !r.upstream.enabled;
 
         document.getElementById('cfgRpEnabled').checked = !!state.regionPriority.enabled;
-        document.getElementById('cfgRpMaxDelay').value = state.regionPriority.maxDelay;
-        document.getElementById('cfgRpInterval').value = state.regionPriority.interval;
-        document.getElementById('cfgRpOthers').value = state.regionPriority.othersGroup;
+        setInputIfBlurred('cfgRpMaxDelay', state.regionPriority.maxDelay);
+        setInputIfBlurred('cfgRpInterval', state.regionPriority.interval);
+        setInputIfBlurred('cfgRpOthers', state.regionPriority.othersGroup);
 
         document.getElementById('cfgTunEnabled').checked = !!state.narrowTun.enabled;
         document.getElementById('cfgTunEnabled').disabled = isFlclash;
@@ -3209,6 +3383,7 @@
 
         document.getElementById('chkMinimalDiff').checked = ui.minimalDiff;
         document.getElementById('chkMaskSecrets').checked = ui.maskSecrets;
+        document.getElementById('chkRememberPasswords').checked = !!ui.rememberPasswords;
 
         document.querySelectorAll('.preset-card').forEach(function (btn) {
           btn.classList.toggle('active', btn.getAttribute('data-preset') === ui.activePreset);
@@ -3234,20 +3409,20 @@
         state = createDefaultState();
         ui.activePreset = key;
         if (key === 'desktop-self') {
-          state.residential.primary = '🏠IP-JP';
+          state.residential.primary = '';
           state.residential.nodes = [
-            { name: '🏠IP-JP', type: 'http', server: '203.0.113.10', port: 7012, username: 'demo_user', password: 'demo_password' }
+            { name: '🏠IP-示例', type: 'http', server: '203.0.113.10', port: 7012, username: 'demo_user', password: 'demo_password' }
           ];
           ui.exportFormat = 'yaml';
         } else if (key === 'desktop-sub') {
-          state.residential.primary = '住宅-JP';
-          state.residential.prefer = 'JP';
+          state.residential.pinOnly = false;
+          state.residential.prefer = 'US|SG|JP';
           ui.exportFormat = 'yaml';
         } else if (key === 'overseas-direct') {
-          state.residential.primary = '🏠IP-JP';
+          state.residential.primary = '';
           state.residential.upstream.inject = 'strip';
           state.residential.nodes = [
-            { name: '🏠IP-JP', type: 'http', server: '203.0.113.10', port: 7012, username: 'demo_user', password: 'demo_password' }
+            { name: '🏠IP-示例', type: 'http', server: '203.0.113.10', port: 7012, username: 'demo_user', password: 'demo_password' }
           ];
           ui.exportFormat = 'yaml';
         } else if (key === 'no-residential') {
@@ -3255,9 +3430,9 @@
           ui.exportFormat = 'yaml';
         } else if (key === 'mobile-flclash') {
           state.mode = 'flclash';
-          state.residential.primary = '🏠IP-JP';
+          state.residential.primary = '';
           state.residential.nodes = [
-            { name: '🏠IP-JP', type: 'http', server: '203.0.113.10', port: 7012, username: 'demo_user', password: 'demo_password' }
+            { name: '🏠IP-示例', type: 'http', server: '203.0.113.10', port: 7012, username: 'demo_user', password: 'demo_password' }
           ];
           ui.exportFormat = 'flclash';
         }
@@ -3286,12 +3461,18 @@
           if (typeof sr.nodePattern === 'string') next.residential.nodePattern = sr.nodePattern;
           if (typeof sr.escapeToAI === 'boolean') next.residential.escapeToAI = sr.escapeToAI;
           if (typeof sr.aiStrict === 'boolean') next.residential.aiStrict = sr.aiStrict;
+          if (typeof sr.geminiToResidential === 'boolean') next.residential.geminiToResidential = sr.geminiToResidential;
           if (typeof sr.allAI === 'boolean') next.residential.allAI = sr.allAI;
           if (Array.isArray(sr.nodes)) {
             sr.nodes.forEach(function (item) {
               if (typeof item === 'string') {
                 var p = parseProxyNode(item);
-                if (!p.error) next.residential.nodes.push(p.node);
+                if (!p.error) {
+                  if (p.autoName && next.residential.nodes.some(function (x) { return x.name === p.node.name; })) {
+                    p.node.name = p.node.name + ':' + p.node.port;
+                  }
+                  next.residential.nodes.push(p.node);
+                }
               } else if (item && item.name && item.server && item.port) {
                 next.residential.nodes.push(Object.assign({}, item, { port: Number(item.port) }));
               }
@@ -3299,10 +3480,15 @@
           }
           if (sr.upstream && typeof sr.upstream === 'object') {
             if (typeof sr.upstream.enabled === 'boolean') next.residential.upstream.enabled = sr.upstream.enabled;
+            if (['auto', 'asia', 'americas', 'europe', 'global'].indexOf(sr.upstream.region) >= 0) {
+              next.residential.upstream.region = sr.upstream.region;
+            }
             if (typeof sr.upstream.group === 'string') next.residential.upstream.group = sr.upstream.group;
             if (['fill', 'strip', 'override', true, false].indexOf(sr.upstream.inject) >= 0) {
               next.residential.upstream.inject = sr.upstream.inject === 'fill' ? true : sr.upstream.inject;
             }
+            if (typeof sr.upstream.allowHttp === 'boolean') next.residential.upstream.allowHttp = sr.upstream.allowHttp;
+            if (typeof sr.upstream.filter === 'string') next.residential.upstream.filter = sr.upstream.filter;
           }
         }
         if (src.appProxy && typeof src.appProxy === 'object') {
@@ -3317,25 +3503,77 @@
           } else if (sap.ports && Array.isArray(sap.ports.items)) {
             next.ports = sap.ports.items.slice();
           }
-          if (sap.processes && typeof sap.processes === 'object' && !Array.isArray(sap.processes)) {
-            Object.keys(sap.processes).forEach(function (gName) {
-              var arr = sap.processes[gName];
-              if (!Array.isArray(arr)) return;
-              arr.forEach(function (entry) {
-                if (typeof entry === 'string') {
-                  next.customProcesses.push({ group: gName, value: entry, type: '' });
-                } else if (entry && entry.remove) {
-                  var rmVal = entry.remove === true ? entry.value : entry.remove;
-                  BUILTIN_PROCESSES.forEach(function (bp) {
-                    if (bp.value === rmVal && next.removedBuiltinIds.indexOf(bp.id) < 0) {
-                      next.removedBuiltinIds.push(bp.id);
-                    }
-                  });
-                } else if (entry && entry.value) {
-                  next.customProcesses.push({ group: gName, value: entry.value, type: entry.type || '' });
-                }
+          if (sap.processes && typeof sap.processes === 'object') {
+            var procSource = sap.processes;
+            var replaceAllProcs = false;
+            if (!Array.isArray(procSource) && Object.prototype.hasOwnProperty.call(procSource, 'items') && procSource.items) {
+              replaceAllProcs = procSource.mode !== 'append';
+              procSource = procSource.items;
+            }
+            if (replaceAllProcs) {
+              BUILTIN_PROCESSES.forEach(function (bp) {
+                if (next.removedBuiltinIds.indexOf(bp.id) < 0) next.removedBuiltinIds.push(bp.id);
               });
-            });
+            }
+            function importOneProcessEntry(gName, entry) {
+              if (!entry) return;
+              if (typeof entry === 'object' && entry.remove != null) {
+                var rmVal = entry.remove === true ? entry.value : String(entry.remove);
+                var rmType = entry.remove === true && entry.type ? String(entry.type) : null;
+                BUILTIN_PROCESSES.forEach(function (bp) {
+                  var typeOk = rmType === null || (bp.type || '') === rmType;
+                  if (bp.value === rmVal && typeOk && next.removedBuiltinIds.indexOf(bp.id) < 0) {
+                    next.removedBuiltinIds.push(bp.id);
+                  }
+                });
+                return;
+              }
+              var val = typeof entry === 'string' ? entry : (entry.value ? String(entry.value) : '');
+              var tp = typeof entry === 'object' && entry.type ? String(entry.type) : '';
+              var targetGroup = gName || (typeof entry === 'object' && entry.proxy ? String(entry.proxy) : '');
+              if (!val || !targetGroup) return;
+
+              var matchedBp = null;
+              for (var bi = 0; bi < BUILTIN_PROCESSES.length; bi++) {
+                var candidate = BUILTIN_PROCESSES[bi];
+                if (candidate.value === val && (candidate.type || '') === tp) {
+                  matchedBp = candidate;
+                  break;
+                }
+              }
+              if (matchedBp) {
+                var effectiveBpGroup = matchedBp.group === '住宅出口'
+                  ? (next.residential.group || '住宅出口')
+                  : matchedBp.group;
+                var sameAsBuiltin = targetGroup === effectiveBpGroup ||
+                  (matchedBp.group === '住宅出口' && targetGroup === '住宅出口');
+                if (sameAsBuiltin) {
+                  var rmIdx = next.removedBuiltinIds.indexOf(matchedBp.id);
+                  if (rmIdx >= 0) next.removedBuiltinIds.splice(rmIdx, 1);
+                  return;
+                }
+                if (next.removedBuiltinIds.indexOf(matchedBp.id) < 0) {
+                  next.removedBuiltinIds.push(matchedBp.id);
+                }
+              }
+              var dupIdx = next.customProcesses.findIndex(function (cp) {
+                return cp.value === val && (cp.type || '') === tp;
+              });
+              if (dupIdx >= 0) {
+                next.customProcesses[dupIdx] = { group: targetGroup, value: val, type: tp };
+              } else {
+                next.customProcesses.push({ group: targetGroup, value: val, type: tp });
+              }
+            }
+            if (Array.isArray(procSource)) {
+              procSource.forEach(function (entry) { importOneProcessEntry('', entry); });
+            } else if (typeof procSource === 'object') {
+              Object.keys(procSource).forEach(function (gName) {
+                var arr = procSource[gName];
+                if (!Array.isArray(arr)) return;
+                arr.forEach(function (entry) { importOneProcessEntry(gName, entry); });
+              });
+            }
           }
         }
         if (src.traffic && typeof src.traffic === 'object') {
@@ -3348,6 +3586,8 @@
         if (src.narrowTun && typeof src.narrowTun === 'object') {
           if (typeof src.narrowTun.enabled === 'boolean') next.narrowTun.enabled = src.narrowTun.enabled;
           if (typeof src.narrowTun.includeAI === 'boolean') next.narrowTun.includeAI = src.narrowTun.includeAI;
+          if (Array.isArray(src.narrowTun.aiRouteAddress)) next.narrowTun.aiRouteAddress = src.narrowTun.aiRouteAddress.map(String);
+          if (Array.isArray(src.narrowTun.routeAddress)) next.narrowTun.routeAddress = src.narrowTun.routeAddress.map(String);
           if (['Mixed', 'gvisor', 'system'].indexOf(src.narrowTun.stack) >= 0) next.narrowTun.stack = src.narrowTun.stack;
         }
         if (src.regionPriority && typeof src.regionPriority === 'object') {
@@ -3381,11 +3621,102 @@
         var stack = [{ indent: -1, obj: root }];
         var lines = text.split(/\r?\n/);
 
+        function stripYamlComment(rawLine) {
+          var inSingle = false;
+          var inDouble = false;
+          for (var idx = 0; idx < rawLine.length; idx++) {
+            var ch = rawLine.charAt(idx);
+            if (inSingle) {
+              if (ch === "'") {
+                if (rawLine.charAt(idx + 1) === "'") idx++;
+                else inSingle = false;
+              }
+              continue;
+            }
+            if (inDouble) {
+              if (ch === '\\') { idx++; continue; }
+              if (ch === '"') inDouble = false;
+              continue;
+            }
+            if (ch === "'") { inSingle = true; continue; }
+            if (ch === '"') { inDouble = true; continue; }
+            if (ch === '#' && (idx === 0 || /\s/.test(rawLine.charAt(idx - 1)))) {
+              return rawLine.slice(0, idx);
+            }
+          }
+          return rawLine;
+        }
+
+        function splitTopLevel(str, sepChar) {
+          var out = [];
+          var start = 0;
+          var inSingle = false;
+          var inDouble = false;
+          var depth = 0;
+          for (var idx = 0; idx < str.length; idx++) {
+            var ch = str.charAt(idx);
+            if (inSingle) {
+              if (ch === "'") {
+                if (str.charAt(idx + 1) === "'") idx++;
+                else inSingle = false;
+              }
+              continue;
+            }
+            if (inDouble) {
+              if (ch === '\\') { idx++; continue; }
+              if (ch === '"') inDouble = false;
+              continue;
+            }
+            if (ch === "'") { inSingle = true; continue; }
+            if (ch === '"') { inDouble = true; continue; }
+            if (ch === '[' || ch === '{') { depth++; continue; }
+            if (ch === ']' || ch === '}') { if (depth > 0) depth--; continue; }
+            if (ch === sepChar && depth === 0) {
+              out.push(str.slice(start, idx));
+              start = idx + 1;
+            }
+          }
+          out.push(str.slice(start));
+          return out;
+        }
+
+        function findTopLevelColon(str) {
+          var inSingle = false;
+          var inDouble = false;
+          var depth = 0;
+          for (var idx = 0; idx < str.length; idx++) {
+            var ch = str.charAt(idx);
+            if (inSingle) {
+              if (ch === "'") {
+                if (str.charAt(idx + 1) === "'") idx++;
+                else inSingle = false;
+              }
+              continue;
+            }
+            if (inDouble) {
+              if (ch === '\\') { idx++; continue; }
+              if (ch === '"') inDouble = false;
+              continue;
+            }
+            if (ch === "'") { inSingle = true; continue; }
+            if (ch === '"') { inDouble = true; continue; }
+            if (ch === '[' || ch === '{') { depth++; continue; }
+            if (ch === ']' || ch === '}') { if (depth > 0) depth--; continue; }
+            if (ch === ':' && depth === 0 && (idx + 1 >= str.length || /\s/.test(str.charAt(idx + 1)))) {
+              return idx;
+            }
+          }
+          return -1;
+        }
+
         function parseVal(raw) {
           var s = raw.trim();
           if (!s) return null;
-          if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+          if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
             return s.slice(1, -1).replace(/''/g, "'");
+          }
+          if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+            try { return JSON.parse(s); } catch (e) { return s.slice(1, -1); }
           }
           if (s === 'true') return true;
           if (s === 'false') return false;
@@ -3395,17 +3726,20 @@
           if (s.startsWith('[') && s.endsWith(']')) {
             var inner = s.slice(1, -1).trim();
             if (!inner) return [];
-            return inner.split(',').map(function (x) { return parseVal(x); });
+            return splitTopLevel(inner, ',').filter(function (x) { return x.trim() !== ''; }).map(function (x) { return parseVal(x); });
           }
           if (s.startsWith('{') && s.endsWith('}')) {
             var objOut = {};
             var body = s.slice(1, -1).trim();
             if (!body) return objOut;
-            body.split(',').forEach(function (pair) {
-              var idx = pair.indexOf(':');
+            splitTopLevel(body, ',').forEach(function (pair) {
+              var pTrim = pair.trim();
+              if (!pTrim) return;
+              var idx = findTopLevelColon(pTrim);
+              if (idx < 0) idx = pTrim.indexOf(':');
               if (idx > 0) {
-                var pk = String(parseVal(pair.slice(0, idx)));
-                objOut[pk] = parseVal(pair.slice(idx + 1));
+                var pk = String(parseVal(pTrim.slice(0, idx)));
+                objOut[pk] = parseVal(pTrim.slice(idx + 1));
               }
             });
             return objOut;
@@ -3415,8 +3749,8 @@
 
         for (var i = 0; i < lines.length; i++) {
           var rawLine = lines[i];
-          var noComment = rawLine.replace(/\s+#.*$/, '');
-          if (!noComment.trim() || noComment.trim().startsWith('#')) continue;
+          var noComment = stripYamlComment(rawLine);
+          if (!noComment.trim()) continue;
           var indent = rawLine.match(/^\s*/)[0].length;
           var trimmed = noComment.trim();
 
@@ -3426,21 +3760,35 @@
           var parent = stack[stack.length - 1];
 
           if (trimmed.indexOf('- ') === 0) {
-            if (!Array.isArray(parent.obj[parent.lastKey])) {
-              parent.obj[parent.lastKey] = [];
+            var targetHolder = parent.obj;
+            var targetKey = parent.lastKey;
+            if (!targetKey && parent.container && parent.keyInContainer) {
+              targetHolder = parent.container;
+              targetKey = parent.keyInContainer;
             }
-            parent.obj[parent.lastKey].push(parseVal(trimmed.slice(2)));
+            if (targetKey) {
+              if (!Array.isArray(targetHolder[targetKey])) {
+                targetHolder[targetKey] = [];
+              }
+              targetHolder[targetKey].push(parseVal(trimmed.slice(2)));
+            }
             continue;
           }
 
-          var colon = trimmed.indexOf(':');
+          var colon = findTopLevelColon(trimmed);
           if (colon > 0) {
             var key = String(parseVal(trimmed.slice(0, colon)));
             var rest = trimmed.slice(colon + 1).trim();
             if (!rest) {
               parent.obj[key] = {};
               parent.lastKey = key;
-              stack.push({ indent: indent, obj: parent.obj[key], lastKey: '' });
+              stack.push({
+                indent: indent,
+                obj: parent.obj[key],
+                lastKey: '',
+                container: parent.obj,
+                keyInContainer: key
+              });
             } else {
               parent.obj[key] = parseVal(rest);
               parent.lastKey = key;
@@ -3534,6 +3882,9 @@
           state.residential.primary = e.target.value.trim();
           syncAndRender();
         });
+        document.getElementById('cfgResiPrimary').addEventListener('change', function (e) {
+          e.target.value = state.residential.primary;
+        });
         document.getElementById('cfgResiPinMiss').addEventListener('change', function (e) {
           state.residential.pinMiss = e.target.value;
           syncAndRender();
@@ -3541,6 +3892,9 @@
         document.getElementById('cfgResiPrefer').addEventListener('input', function (e) {
           state.residential.prefer = e.target.value.trim();
           syncAndRender();
+        });
+        document.getElementById('cfgResiPrefer').addEventListener('change', function (e) {
+          e.target.value = state.residential.prefer;
         });
         document.getElementById('cfgResiGroup').addEventListener('input', function (e) {
           var oldGroup = state.residential.group;
@@ -3550,6 +3904,9 @@
             if (pt.proxy === oldGroup) pt.proxy = nextGroup;
           });
           syncAndRender();
+        });
+        document.getElementById('cfgResiGroup').addEventListener('change', function (e) {
+          e.target.value = state.residential.group;
         });
         document.getElementById('cfgResiPattern').addEventListener('input', function (e) {
           state.residential.nodePattern = e.target.value;
@@ -3572,9 +3929,16 @@
           state.residential.aiStrict = e.target.checked;
           syncAndRender();
         });
+        document.getElementById('cfgResiGemini').addEventListener('change', function (e) {
+          state.residential.geminiToResidential = e.target.checked;
+          syncAndRender();
+        });
         document.getElementById('cfgResiAllAI').addEventListener('change', function (e) {
           state.residential.allAI = e.target.checked;
-          if (e.target.checked) state.residential.aiStrict = true;
+          if (e.target.checked) {
+            state.residential.aiStrict = true;
+            state.residential.geminiToResidential = true;
+          }
           syncAndRender();
         });
         document.getElementById('cfgResiEscape').addEventListener('change', function (e) {
@@ -3588,6 +3952,10 @@
           else if (state.residential.upstream.inject === false) state.residential.upstream.inject = true;
           syncAndRender();
         });
+        document.getElementById('cfgUpRegion').addEventListener('change', function (e) {
+          state.residential.upstream.region = e.target.value || 'auto';
+          syncAndRender();
+        });
         document.getElementById('cfgUpInject').addEventListener('change', function (e) {
           var v = e.target.value;
           state.residential.upstream.inject = v === 'true' ? true : (v === 'false' ? false : v);
@@ -3596,6 +3964,9 @@
         document.getElementById('cfgUpGroup').addEventListener('input', function (e) {
           state.residential.upstream.group = e.target.value.trim() || '前置-亚洲';
           syncAndRender();
+        });
+        document.getElementById('cfgUpGroup').addEventListener('change', function (e) {
+          e.target.value = state.residential.upstream.group;
         });
 
         // One-line node parser
@@ -3613,6 +3984,9 @@
             if (res.error) {
               errs.push(res.error);
             } else {
+              if (res.autoName && state.residential.nodes.some(function (x) { return x.name === res.node.name; })) {
+                res.node.name = res.node.name + ':' + res.node.port;
+              }
               var existIdx = state.residential.nodes.findIndex(function (x) { return x.name === res.node.name; });
               if (existIdx >= 0) state.residential.nodes[existIdx] = res.node;
               else state.residential.nodes.push(res.node);
@@ -3626,14 +4000,20 @@
           if (errs.length) {
             fb.textContent = '成功导入 ' + added + ' 台，失败 ' + errs.length + ' 条：' + errs[0];
           } else {
-            fb.textContent = '成功解析并导入 ' + added + ' 台住宅节点';
+            fb.textContent = '成功解析并导入 ' + added + ' 台节点';
             document.getElementById('oneLineInput').value = '';
           }
           syncAndRender();
         });
 
         document.getElementById('btnFillDemoNode').addEventListener('click', function () {
-          document.getElementById('oneLineInput').value = '203.0.113.10:7012:demo_user:demo_pass#🏠IP-JP';
+          document.getElementById('oneLineInput').value = '203.0.113.10:7012:demo_user:demo_pass#🏠IP-US';
+        });
+
+        document.getElementById('chkRememberPasswords').addEventListener('change', function (e) {
+          ui.rememberPasswords = e.target.checked;
+          safeSaveLocal();
+          showToast(ui.rememberPasswords ? '已开启当前浏览器本地保存节点密码' : '已从 localStorage 擦除节点明文密码');
         });
 
         document.getElementById('btnAddStructuredNode').addEventListener('click', function () {
@@ -3724,13 +4104,22 @@
           state.regionPriority.maxDelay = Math.max(0, Number(e.target.value) || 0);
           syncAndRender();
         });
+        document.getElementById('cfgRpMaxDelay').addEventListener('change', function (e) {
+          e.target.value = state.regionPriority.maxDelay;
+        });
         document.getElementById('cfgRpInterval').addEventListener('input', function (e) {
           state.regionPriority.interval = Math.max(15, Number(e.target.value) || 120);
           syncAndRender();
         });
+        document.getElementById('cfgRpInterval').addEventListener('change', function (e) {
+          e.target.value = state.regionPriority.interval;
+        });
         document.getElementById('cfgRpOthers').addEventListener('input', function (e) {
           state.regionPriority.othersGroup = e.target.value.trim();
           syncAndRender();
+        });
+        document.getElementById('cfgRpOthers').addEventListener('change', function (e) {
+          e.target.value = state.regionPriority.othersGroup;
         });
 
         document.querySelectorAll('[data-rp-preset]').forEach(function (btn) {
@@ -4268,6 +4657,21 @@
           resetModal.classList.remove('open');
           syncAndRender();
           showToast('已恢复 smart.js 全部默认配置');
+        });
+
+        var allModals = [importModal, localClashModal, qrImportModal, resetModal];
+        allModals.forEach(function (modalEl) {
+          if (!modalEl) return;
+          modalEl.addEventListener('click', function (e) {
+            if (e.target === modalEl) modalEl.classList.remove('open');
+          });
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape') {
+            allModals.forEach(function (modalEl) {
+              if (modalEl) modalEl.classList.remove('open');
+            });
+          }
         });
       }
 

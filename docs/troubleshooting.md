@@ -27,7 +27,7 @@
 - 本仓库自己的规则集 → `raw.githubusercontent.com`。改得勤，镜像缓存会让人以为「改了没生效」：
   实测推送后 jsdmirror 仍返回旧版（75 条，仓库已是 80 条），加 `?v=<时间戳>` 也绕不过；raw 立即拿到 80 条。
 - 「内核启动前没有代理可用」这个担心是多余的：日志显示内核拉规则集走的是隧道
-  （`dial AUTO ... --> raw.githubusercontent.com:443`），`github` / `forGlobal` 一直走 raw，加载正常。
+  （`dial AUTO ...`），本仓库 `aiStrict` / `geminiLocal` / `forAI` 走 raw，上游大体积规则走 jsdmirror `.mrs` 二进制源，加载极快。
 - 镜像缓存文件在 `work/ruleset/uxiew/`（属主 root），**用户态删不掉**；要立即刷新用
   `PUT /providers/rules/<名字>`（走 socket API），或改 `path` 换新文件名。
 
@@ -202,13 +202,12 @@ GLOBAL type: Selector  now: DIRECT
 真要用全局模式，切过去先确认选中项是 `住宅出口`（链路：`住宅出口 → 🏠 住宅-JP → 前置-亚洲 → 亚洲节点`）。
 注意全局模式下**所有**流量都烧住宅流量，机场订阅等于白买。
 
-## 坑 17 · `forGlobal` 和 `GLOBAL` 没有任何关系，只是名字撞了
+## 坑 17 · 通用海外规则集（`proxy` / 旧名 `forGlobal`）和内核 `GLOBAL` 组没有任何关系
 
-- `forGlobal` 是**规则集**：`ruleset/global.yaml`（blackmatrix7 的 `Global.list`，33,214 行
-  国外域名大全），命中后走 `RULE-SET,forGlobal, AUTO` → **`AUTO` 组**
+- `proxy`（MetaCubeX `geolocation-!cn.mrs`，已替代早期 33,214 行文本 `forGlobal`）是**规则集**，命中后走 `RULE-SET,proxy,AUTO` → **`AUTO` 组**
 - `GLOBAL` 是**内核内置策略组**，配置里根本没有这个组，只在全局模式下生效
 
-看日志 / 查分流时别把两者搞混——`forGlobal` 命中的流量和住宅出口毫无关系。
+看日志 / 查分流时别把两者搞混——海外通用规则集命中的流量走 `AUTO`，和住宅出口及全局模式毫无关系。
 
 ## 坑 18 · FlClash 的覆写「只追加规则、不替换规则」→ 换带规则的订阅必炸（`not found rule-set`）
 
@@ -295,6 +294,8 @@ AI 流量静默退回机场（出口 IP 从住宅变成机场共享 IP，**不�
 确实没有家宽就用 `false`（并同步删掉外部覆写中手写指向 `住宅出口` 的规则，以免报 `proxy not found`），别指望 `auto` 替你判断。
 一个额外边界：不跑 `main()` 的纯数据提取路径下 `'auto'` 等同 `true`（完全不探测），
 详见 [auto 的判定边界](configuration.md)。
+
+## 坑 22 · （已并入坑 21，保留编号防历史链接错位）
 
 ## 坑 23 · Android 上 `detectradar` 报 WebRTC/DNS 暴露：先分清「没进内核」还是「国内 STUN 走了直连」
 
@@ -670,58 +671,33 @@ bun scripts/clear-system-proxy.ts           # 清理全部 7 个服务
 因此脚本可以在多个代理客户端共存的环境里安全反复运行。三个模式：
 
 ```bash
-bun scripts/clear-system-proxy.ts --check    # 只读：列出每项 [死代理] / [在用]
-bun scripts/clear-system-proxy.ts            # 智能修复：只关死代理
-bun scripts/clear-system-proxy.ts --daemon   # 常驻守护，每 30s 一次（--interval N 改间隔）
+node --experimental-strip-types scripts/clear-system-proxy.ts --check    # 只读：列出每项 [死代理] / [在用]
+node --experimental-strip-types scripts/clear-system-proxy.ts            # 智能修复：只关死代理
+node --experimental-strip-types scripts/clear-system-proxy.ts --daemon   # 常驻守护，每 30s 一次（亦可用 bun）
 ```
 
 **清理不需要重启任何东西**：`networksetup` 即时生效，Clash Party / Tailscale 进程都不用动；
 反而重启 Clash Party 会让 helper 重新写回死代理。
 
-**开机自启（可选）**：仓库里附了 `scripts/local.clear-system-proxy.plist`（StartInterval 30s + RunAtLoad），
-在本机终端执行：
+**开机自启（可选）**：仓库里附了 `scripts/local.clear-system-proxy.plist` 模板（`__REPO_ROOT__` 占位符，零本机路径硬编码），
+在仓库根目录执行：
 
 ```bash
-cp scripts/local.clear-system-proxy.plist ~/Library/LaunchAgents/
+sed "s|__REPO_ROOT__|$(pwd)|g" scripts/local.clear-system-proxy.plist > ~/Library/LaunchAgents/local.clear-system-proxy.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.clear-system-proxy.plist
 launchctl print gui/$(id -u)/local.clear-system-proxy   # 确认 state = running
 ```
 
-日志在 `~/Library/Logs/clear-system-proxy{,.err}.log`。卸载：
-`launchctl bootout gui/$(id -u)/local.clear-system-proxy` 再删 plist。
-> 注：自动化沙箱内 `launchctl bootstrap` 会报 `Bootstrap failed: 5: Input/output error`，
-> 这是环境限制而非 plist 问题（`plutil -lint` 通过）。需要在真实用户会话终端里加载。
-> 不方便装 launchd 时，直接开一个终端跑 `--daemon` 效果相同。
+卸载：`launchctl bootout gui/$(id -u)/local.clear-system-proxy && rm -f ~/Library/LaunchAgents/local.clear-system-proxy.plist`。
 
-### 失效美国节点清理（2026-12-09 23:13 → 23:45 修订）
+### 不要用 `+proxies:` 同名覆盖订阅自带的失效节点
 
-实测记录的美国出口节点里，只有 `🏠IP-US-AT&T`（`disp.oxylabs.io:8001`，动态轮换池）可用；
-另两个已失效并从配置中**彻底删除**（节点定义 + 组引用 + override 源）：
+当订阅里某个地区节点（如 `直连-美国2`）失效时，**不要**在后置 `override/*.yaml` 里用顶层 `+proxies:` 同名替换成自备住宅节点：
 
-- `🏠IP-UR-US`（`06h057…bringyour.com:7155`）：静态域名，公网 DNS 解到 `65.49.70.92`，
-  但国内直连被墙（坑 32：TCP 通、CONNECT 中止），经 `前置-亚洲` 链 mihomo delay 仍失败。
-- `🏠US-Noble`（`gw.nobleproxy.com:27864`）：delay 测试 504 Timeout。
+1. **名不副实**：面板显示 `直连-美国2`，实际走的却是 `前置-亚洲 → 自备住宅链`，极易误导排障与流量统计；
+2. **身份重复与误收编**：`US` 地区组按名称关键词自动收编节点，同名覆盖会让家宽流量被普通地区组按延迟自动选中烧掉。
 
-**⚠️ 2026-12-09 23:45 修订：不要再给订阅节点挂住宅覆盖。**
-
-曾把 `直连-美国2` 用 `override/*.yaml` 顶层 `+proxies:` 同名覆盖到 AT&T
-（因为订阅自带的 `uss1.yyds007.top` vmess 失效）。**该覆盖已撤掉**，原因：
-
-1. 覆盖后 `直连-美国2` 这个名字已经**名不副实**——名字写着「直连」，实际走的是
-   `前置-亚洲` → Oxylabs 住宅链；面板上看节点名会误判出口。
-2. 语义重复：`🏠IP-US-AT&T` 已在 `residential.nodes` 里有完整定义，再让另一个节点名
-   指向同一台住宅，等于同一出口挂两个身份。
-3. `US` 组靠 filter `US|美|🇺🇸|States|American|洛杉` 收编成员，覆盖后该组会
-   「看起来有美国节点」但实际只有那台住宅，误导排障。
-
-**当前正确做法**：`直连-美国2` 保持订阅原始 vmess 定义**不动**（它就是失效的，别管它）；
-需要美国出口的规则**直接写节点名 `🏠IP-US-AT&T`**（内核实测支持规则落点为节点名，
-`net.quetta.browser` / `com.transferwise.android` 等就是这样钉的）。
-
-> 顺带：`US` 组现在只剩失效的 `直连-美国2`，`alive: false` / delay 恒为 0。
-> 这不是故障——mihomo 不会因为组里没有活成员而报错，只是命中该组的规则会卡超时。
-> 本机（macOS）上三条落 `US` 的规则全是 Android 包名，`PROCESS-NAME` 在桌面永不命中，
-> 所以无影响；手机端才需要关注，已改钉 `🏠IP-US-AT&T`。
+**正确做法**：保留订阅原始节点不动，需要固定走自备美国节点的 App 直接在 `x-smart.appProxy.processes` 或 `ports` 里把规则落点写成自备住宅节点名（如 `🏠IP-US-ISP`）。
 
 ## 坑 35 · WKWebView 应用（Pake / Tauri）按进程分流**永不命中**，只能走专用端口
 

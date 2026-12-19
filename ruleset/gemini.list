@@ -1,0 +1,47 @@
+# ============================================================
+# Gemini / Google AI / AI Studio / NotebookLM 专项规则集
+# ============================================================
+# 谁在用：smart.js 里 `RULE-SET,geminiLocal, <geminiTarget>`，排在国内直连与广告拦截之前
+# 格式：classical + text，只用 DOMAIN / DOMAIN-SUFFIX，严禁行尾注释
+#
+# 配合上游二进制 `google-deepmind.mrs` + `google.mrs` + `googleip.mrs` 双层防护：
+#   1. 抢在国内 cn 直连及用户个人国家后缀覆写（如 co.jp / co.uk / de）之前锁定全部
+#      Gemini / Google 鉴权与静态域，杜绝子请求漏进 DIRECT 或含香港(HK)的 AUTO 组触发 403；
+#   2. 默认走无 HK / 无 OT 的 `AI` 策略组；开启 `residential.geminiToResidential: true`
+#      时与 Google 账号/API 规则整体原子切换至「住宅出口」，杜绝双出口 IP 分裂。
+# ============================================================
+
+# --- Gemini / AI Studio / DeepMind 核心域名 ---
+DOMAIN-SUFFIX,gemini.google
+DOMAIN-SUFFIX,gemini.google.com
+DOMAIN-SUFFIX,aistudio.google.com
+DOMAIN-SUFFIX,makersuite.google.com
+DOMAIN-SUFFIX,bard.google.com
+DOMAIN,ai.google.dev
+DOMAIN-SUFFIX,deepmind.google
+DOMAIN-SUFFIX,deepmind.com
+DOMAIN-SUFFIX,generativelanguage.googleapis.com
+
+# --- NotebookLM / Jules / Google Labs ---
+DOMAIN-SUFFIX,notebooklm.google
+DOMAIN-SUFFIX,notebooklm.google.com
+DOMAIN-SUFFIX,jules.google
+DOMAIN-SUFFIX,jules.google.com
+DOMAIN-SUFFIX,labs.google
+DOMAIN-SUFFIX,labs.google.com
+
+# --- Google 账号鉴权与多国常见主站/静态域（防个人区域直连规则误截胡导致换 IP） ---
+DOMAIN,accounts.google.com
+DOMAIN,ogs.google.com
+DOMAIN-SUFFIX,google.com
+DOMAIN-SUFFIX,google.co.jp
+DOMAIN-SUFFIX,google.co.uk
+DOMAIN-SUFFIX,google.com.sg
+DOMAIN-SUFFIX,google.com.tw
+DOMAIN-SUFFIX,google.de
+DOMAIN-SUFFIX,google.ca
+DOMAIN-SUFFIX,googleapis.com
+DOMAIN-SUFFIX,googleapis.cn
+DOMAIN-SUFFIX,gstatic.com
+DOMAIN-SUFFIX,googleusercontent.com
+DOMAIN-SUFFIX,usercontent.goog

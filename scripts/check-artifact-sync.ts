@@ -2,20 +2,7 @@
 /**
  * check-artifact-sync.ts —— 拦住「改了 smart.js / ruleset 却忘了重新构建」
  * ------------------------------------------------------------
- * 为什么需要：flclash.js 是**已入库**的构建产物（占位符版，别人会直接参考），
- * 而仓库里没有任何机制保证它跟 smart.js 同步：
- *   · pre-commit 原来只扫敏感信息；
- *   · CI（guard.yml）也只扫敏感信息；
- *   · 两者的同步全靠人工自觉（目前没漂移纯属运气）。
- * 后果：仓库里的 flclash.js 可能长期落后于 smart.js，桌面端用户远程订阅
- * smart.js 拿的是新逻辑，参考 flclash.js 的人拿的是旧逻辑，且没有任何提示。
- *
  * 判定方式：比对「当前 smart.js 的指纹」与「已入库 flclash.js 头部记录的指纹」。
- * 产物头部本来就写着 `源文件 : smart.js sha256:<12位>`，所以不需要重新构建
- * 就能判断 —— 重新构建会改写时间戳与 commit，那两样本来就会变。
- *
- * 为什么不用「重新构建后 diff」：build-flclash.js 写入的构建时间 / 源码提交
- * 每次都不同，重新构建必然产生 diff，等于每次提交都要无意义地更新产物。
  *
  * 用法：
  *   node --experimental-strip-types scripts/check-artifact-sync.ts          # 检查
@@ -25,10 +12,11 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
-const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SMART = join(ROOT, 'smart.js');
 const ARTIFACT = join(ROOT, 'flclash.js');
 
@@ -54,7 +42,6 @@ function stagedTouchesSources(): string[] {
 
 function main(): void {
   if (!existsSync(SMART) || !existsSync(ARTIFACT)) {
-    // 仓库结构不完整时不拦：交给构建脚本自己报错，避免在异常状态下卡住提交
     console.warn('· 找不到 smart.js 或 flclash.js，跳过产物同步检查');
     return;
   }
@@ -62,7 +49,7 @@ function main(): void {
   const stagedOnly = process.argv.includes('--staged');
   if (stagedOnly) {
     const touched = stagedTouchesSources();
-    if (!touched.length) return; // 本次提交没碰源文件，无需检查
+    if (!touched.length) return;
     console.log(`· 本次提交改动了 ${touched.join(', ')}，检查产物是否同步`);
   }
 

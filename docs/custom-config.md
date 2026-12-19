@@ -20,8 +20,11 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 
 ## 可视化配置与两个代码入口
 
-不想手写 YAML / JSON 时，直接用浏览器打开仓库内置的零依赖离线单文件 [`tools/smart-configurator.html`](../tools/smart-configurator.html)：
-支持五大常用场景一键切换、服务商一行代理串实时解析、动态分流拓扑预览、跨配置项依赖自动联动与冲突告警，并可一键导出最小差异的 `x-smart` YAML、`flclash-credentials.json` 或顶层 `USER_CONFIG`。
+不想手写 YAML / JSON 时，直接访问在线版 [**smart.js 可视化配置器**](https://uxiew.github.io/easy_proxy_rules/)（纯浏览器本地运行，零后台上传），或用浏览器打开仓库内置离线单文件 [`tools/smart-configurator.html`](../tools/smart-configurator.html)：
+
+- **四种导出与免 Node 单文件合成**：支持一键导出最小差异的 `x-smart` YAML、`flclash-credentials.json`、顶层 `USER_CONFIG`，以及在浏览器内直接拼装完整的单文件覆写脚本（`flclash-private.js` / `smart-custom.js`，无需安装 Node.js）；
+- **连接本地 Clash 内核**：直连本地 External Controller（`127.0.0.1:9090` / `9097` 等），实时读取内核版本、运行模式、TUN 状态与已加载节点，点击任意节点即可一键锁定为 `residential.primary`，并支持一键切回 `Rule` 模式、重载配置或通过 `clash://` / `flclash://` / `mihomo://` 唤起客户端导入订阅；
+- **纯本地离线二维码导入与跨设备同步**：内置零外部请求 ISO/IEC 18004 UTF-8 SVG 二维码引擎，支持 `#cfg=` 配置快照扫码跨设备同步（可勾选脱敏密码）、客户端订阅导入二维码与单台自备家宽节点二维码。
 
 | 入口 | 用在哪 | 优先级 | 模板 |
 | --- | --- | --- | --- |
@@ -35,7 +38,7 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 
 | 想要 | 写法 | 结果 |
 | --- | --- | --- |
-| 加一条（推荐按组） | `processes: { US: ['com.example.app'] }` | 内置默认 17 条不动，US 组末尾补 1 条 |
+| 加一条（推荐按组） | `processes: { US: ['com.example.app'] }` | 内置默认 23 条不动，US 组末尾补 1 条 |
 | 加一条（旧写法） | `processes: [{ value: 'com.example.app', proxy: 'US' }]` | 同上，兼容存量覆写 |
 | 改默认那条 | 只写要改的字段：`{ name: 'residential-in', proxy: 'US' }` | 按身份找到默认项，逐字段覆盖，没写的 `port` 等自动保留 |
 | 删默认那条 | `processes: [{ value: 'com.whatsapp', remove: true }]` | 从默认值里摘掉；字符串数组写 `{ remove: 'DOMAIN-SUFFIX,xxx' }` |
@@ -51,7 +54,7 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 
 | 写法 | 结果 | 说明 |
 | --- | --- | --- |
-| `processes: {}` | **内置默认 17 条全部保留** | 空映射归一化为「追加 0 项」，幂等，不清空 |
+| `processes: {}` | **内置默认 23 条全部保留** | 空映射归一化为「追加 0 项」，幂等，不清空 |
 | `processes: []` | 同上 | 空数组同样是「追加 0 项」 |
 | `processes: { mode: 'replace', items: {} }` | **清空（0 条）** | 唯一的清空路径；`items` 也支持按组映射 |
 | `processes: ['com.foo']`（旧写法纯字符串） | **整条被忽略并告警** | 默认项是对象数组，所以数组补丁只接受对象；映射写法里字符串才合法 |
@@ -88,20 +91,17 @@ const USER_CONFIG = {};           // 你的覆盖项，只写要改的键
 
 ## 桌面端：写在覆写 YAML 里
 
-放在**任意一个排在 `smart.js` 之前**的覆写 YAML（比如「静态住宅节点」那个）：
+放在**任意一个排在 `smart.js` 之前**的覆写 YAML（纯机场用户填 `enabled: false` 即可，有家宽或独享 VPS 按需填节点）：
 
 ```yaml
 x-smart:                 # ← 不要写 +x-smart
   residential:
-    primary: '🏠IP-JP'    # 锁这一台（完整名，或名字里唯一的片段）
-    # 住宅凭据也可以写在这里（等价于 +proxies，但 dialer-proxy 由脚本补），
-    # 和手机端是同一条配置：
-    # nodes:
-    #   - { name: '🏠IP-JP', type: http, server: 203.0.113.10, port: 7012, username: u, password: p }
-    # upstream 不写 = fill（挂前置-亚洲）：人在国内直连海外网关会被墙，别写 strip
-    prefer: 'JP'
-  narrowTun:
-    enabled: false
+    enabled: true        # 纯机场无家宽时改为 false，下方节点无需填写
+    # 自备任意国家家宽或独享 VPS（primary 留空自动锁首台，跳板自动按地区匹配 前置-亚洲 / 前置-美洲 / 前置-欧洲）：
+    nodes:
+      - '203.0.113.10:7012:u:p#🏠IP-US'
+      # - { name: 'My-Clean-VPS-DE', type: ss, server: 198.51.100.20, port: 8388, cipher: aes-128-gcm, password: p }
+    # upstream 默认 region: 'auto' + inject: 'fill'；人在国内直连海外网关会被墙，勿写 strip
   keepSubGroups: true
 ```
 
@@ -114,18 +114,17 @@ x-smart:                 # ← 不要写 +x-smart
 
 ## 手机端：写在 `flclash-credentials.json` 里
 
-住宅凭据和各项目配置用**同一个 `config` 对象**，构建时整段变成文件顶部的 `USER_CONFIG`：
+节点凭据和各项目配置用**同一个 `config` 对象**（不限国家与节点类型），构建时整段变成文件顶部的 `USER_CONFIG`：
 
 ```json
 {
   "config": {
     "mode": "flclash",
     "residential": {
-      "primary": "🏠IP-JP",
       "nodes": [
-        { "name": "🏠IP-JP", "type": "http", "server": "203.0.113.10",
-          "port": 7012, "username": "u", "password": "p" },
-        "gw.nobleproxy.com:27864:user:pass#🏠US-Noble"
+        "203.0.113.10:7012:u:p#🏠IP-US",
+        { "name": "🏠IP-SG", "type": "socks5", "server": "198.51.100.20",
+          "port": 1080, "username": "u", "password": "p" }
       ]
     }
   }
@@ -179,13 +178,7 @@ x-smart:
 
 几点要注意：
 
-- **名字决定进哪个组**，不是装饰：含 `🏠` / `IP-` 才会进「住宅出口」；含 `US` / `美` / `🇺🇸`
-  才会被 `US` 组收编。`gw.nobleproxy.com:12345:u:p#🏠US-Noble` = 两者都进。
-  ⚠️ 反过来也成立：**名字带 `🏠` / `IP-` 的节点被刻意排除在所有地区组之外**
-  （`getFilterMatchedNodes` 把 `nodePattern` 并进 `exclude-filter`），
-  所以它不会进 `AUTO` / `US` 组 —— 这是设计如此，防止住宅流量被自动择优选中按 GB 烧掉，
-  也防止 `AUTO → 住宅 → AUTO` 的调用环。要让某个客户端固定走它，用 `appProxy.ports`
-  把端口直接指向节点名（桌面），或让规则落点直接写节点名（手机 / 无法设代理的 App，见下）。
+- **自备节点与 `primary` 锁定节点自动防环隔离**：不仅名字命中 `nodePattern`（`🏠` / `IP-` / `家宽` 等）的节点会从所有普通地区组与前置跳板组排除，任何通过 `residential.nodes` 注入或通过 `residential.primary` 锁定的自建独享 VPS（哪怕名字叫 `My-Clean-VPS-DE`，不含 `🏠`）也会**自动排除出普通地区组与前置跳板组** —— 既杜绝日常流量偷跑耗尽额度，又从根源消除 `节点 → 前置组 → 节点` 的 `dialer-proxy` 自环报错。同时，节点名带上国家标识（如 `US`、`JP`、`SG`、`DE`）还能让 `upstream.region: 'auto'` 自动匹配同洲跳板。
 - **冒号串不带协议，默认 `http`**：服务商给的 SOCKS5 端口若照抄成 `host:port:user:pass`，
   会被当 HTTP 用，表现是「TCP 连得上、一握手就 reset」或直接超时。加协议前缀写成
   `socks5:host:port:user:pass`（5 段以上才认，`https:` 会同时带上 `tls`）。
@@ -205,26 +198,29 @@ x-smart:
 | --- | --- | --- | --- |
 | `enabled` | `true` / `false` / `'auto'` | `true` | 三态开关，见 [没有家宽怎么办](configuration.md#没有家宽怎么办residentialenabled-三态开关) |
 | `nodes` | 数组 | `[]` | 住宅节点凭据：对象 `{ name, type?, server, port, username, password, … }`，或直接写一行串（见上一节）。两端同一处；`dialer-proxy` 自动补 |
-| `primary` | 字符串 | `''` | 锁哪一台：先完整匹配、再 includes（须恰好 1 台）。**写成对象 = 锁定失败 → 只剩 REJECT**。留空且写了 `nodes` = 锁第一台 |
-| `pinOnly` | 布尔 | `true` | 只放 `primary` 那一台，其余不进组 |
+| `primary` | 字符串 | `''` | 锁哪一台（任意国家家宽或自建 VPS 名均可）：先完整匹配、再唯一子串。**写成对象 = 锁定失败 → 只剩 REJECT**。留空且写了 `nodes` = 锁第一台 |
+| `pinOnly` | 布尔 | `true` | `true` 只放 `primary` 单台防漂移；动态家宽池或多节点手动切换时设 `false` |
 | `pinMiss` | `'reject'` / `'collect'` | `'reject'` | 锁不上时：只剩阻断 / 退回收编 |
-| `prefer` | 字符串 | `''` | 没配 `primary` 时按国家把节点排到组首（`'JP'`） |
-| `aiStrict` | 布尔 | `true` | AI 服务商 + Anthropic IP 段 + Claude/ChatGPT 进程 → 住宅 |
-| `allAI` | 布尔 | `false` | 整个 `forAI` 走住宅，**会烧流量**，见 [坑](configuration.md) |
+| `prefer` | 字符串 | `''` | `pinOnly: false` 时按地区正则把节点排到组首（如 `'US'` 或 `'SG\|JP'`） |
+| `aiStrict` | 布尔 | `true` | Claude / OpenAI 双层规则集 + Anthropic IP 段 + 11 条 Claude/ChatGPT/Codex 进程 → 独立出口（`enabled: false` 时自动走 `AI` 组） |
+| `geminiToResidential` | 布尔 | `false` | 将 Gemini + Google 账号鉴权 / API / 窄 TUN IPv4 段 + Gemini 客户端/CLI 进程原子切换至独立出口（不限流家宽/VPS 推荐） |
+| `allAI` | 布尔 | `false` | 整个泛 AI 规则集 `forAI` 一并走独立出口（自动联动开启 `aiStrict` 与 `geminiToResidential`，按 GB 计费家宽慎开） |
 | `escapeToAI` | 布尔 | `false` | 是否把 `AI` 放进住宅出口当手动逃生口 |
-| `group` | 字符串 | `'住宅出口'` | 组名（修改后内置 7865 端口与默认住宅进程落点会自动同步迁移；与内置/地区组重名时自动回退） |
-| `nodePattern` | 字符串 | `🏠\|IP-\|家宽\|住宅\|静态\|…` | 认哪些节点是住宅 |
-| `upstream.enabled` | 布尔 | `true` | 是否建 `前置-亚洲`（设 `false` 时自动联动关闭 `upstream.inject`） |
-| `upstream.group` | 字符串 | `'前置-亚洲'` | 跳板组名 |
+| `group` | 字符串 | `'住宅出口'` | 组名（修改后内置 7865 端口与 11 条默认住宅进程落点自动同步迁移；与内置/地区组重名时自动回退） |
+| `nodePattern` | 字符串 | `🏠\|IP-\|家宽\|住宅\|静态\|…` | 自动识别订阅自带住宅节点的正则 |
+| `upstream.enabled` | 布尔 | `true` | 是否建前置跳板组（设 `false` 时自动联动关闭 `upstream.inject`） |
+| `upstream.region` | `'auto'` / `'asia'` / `'americas'` / `'europe'` / `'global'` | `'auto'` | 跳板洲际自适应：默认按出口节点地区自动选同洲机场节点作跳板；单洲机场缺对应洲节点时自动放宽至 `'global'` |
+| `upstream.group` | 字符串 | `'前置-亚洲'` | 跳板组名（未手改且无外部预引用时，随 `region` 自动命名为 `前置-亚洲` / `前置-美洲` / `前置-欧洲` / `前置-全球`） |
 | `upstream.inject` | `true` / `'fill'` / `'strip'` / `'override'` / `false` | `true`（= `'fill'`） | `dialer-proxy` 怎么处理：默认 `fill` 走前置；`'strip'` 直连网关时若无节点引用前置组会自动跳过建组省测速 |
-| `upstream.filter` | 字符串 | 亚洲关键词 | 跳板池收哪些节点 |
+| `upstream.allowHttp` | 布尔 | `true` | 是否允许给 `type: http` 住宅节点补 `dialer-proxy`（Mihomo v1.19+ 原生支持） |
+| `upstream.filter` | 字符串 | 按 `region` 自动生成 | 自定义跳板池节点名正则（显式指定时覆盖 `upstream.region` 预设） |
 
 ### `appProxy`（应用级分流）
 
 | 键 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `ports` | 数组 | `[{ residential-in, 7865, 住宅出口 }]` | 专用端口：进这个端口跳过规则；仅桌面端（引用某地区组时即使该国暂缺节点也会自动保活回退 `AUTO`） |
-| `processes` | **按组映射**（对象） | 内置 **17 条**：`住宅出口` 8 条 + `AI` 3 条 + `US` 6 条（Cue / Wise / Twitter / Cash App / Quetta / Manus） | `{ '出口组名': ['包名或进程名', { value, type? }] }`，`type` 可为 `path` / `path-regex` / `name-regex` / `uid`；组名可为内置策略 `DIRECT` |
+| `processes` | **按组映射**（对象） | 内置 **23 条**：`住宅出口` 11 条（Claude / ChatGPT / ChatGPT Atlas / Codex 全路径 + 包名） + `AI` 6 条（Gemini.app / gemini CLI / bard 包名 / Antigravity / agy / devin-cli） + `US` 6 条 | `{ '出口组名': ['包名或进程名', { value, type? }] }`，`type` 可为 `path` / `path-regex` / `name-regex` / `uid`；组名可为内置策略 `DIRECT` |
 
 `ports` 里的 `proxy` 可以写**策略组名**（`AI` / `US` / `住宅出口`）或**节点名**
 （`🏠IP-US-AT&T`）。写组名的价值：换出口只改这一行，App 侧不用重新打包。
@@ -342,9 +338,11 @@ regionPriority:
 | --- | --- |
 | `residential.allAI: true` 且 `aiStrict: false` | 自动开启 `residential.aiStrict = true`（保留 Anthropic IPv6 快速回退闸门与人机验证同源规则），并提示全量流量消耗风险 |
 | 修改 `residential.group`（如 `'家宽专线'`） | 自动将 `appProxy.ports`（7865）与 `appProxy.processes` 中的默认 `'住宅出口'` 引用同步迁移至新组名 |
+| `residential.upstream.region: 'auto'`（默认） | 按主力/自备出口节点地区自动匹配 `前置-亚洲` / `前置-美洲` / `前置-欧洲` 跳板；若单洲机场无对应洲节点则自动放宽至 `前置-全球`，绝不误退回国内裸连网关 |
+| 自备 `nodes` 或 `primary` 锁定非 `nodePattern` 节点（如自建 VPS） | 自动将其显式收编进 `住宅出口` 并从全部地区组与前置组 `exclude-filter` 隔离，杜绝 `dialer-proxy` 自环与日常流量偷跑 |
 | `residential.pinOnly: false` 且配了 `primary` | `primary` 作为默认首选项排组首，同时自动将显式列出的节点并入 `exclude-filter`，消除内核 `include-all-proxies` 重复收编双打勾 |
 | `residential.upstream.enabled: false` | 自动联动设 `upstream.inject = false`，并将指向已停用前置组的 `appProxy` 落点改投 `AI` |
-| `residential.upstream.inject: 'strip'` | 当无任何节点或规则引用 `前置-亚洲` 时，自动跳过生成该 `url-test` 组，省去后台每 300 秒空跑测速 |
+| `residential.upstream.inject: 'strip'` | 当无任何节点或规则引用前置组时，自动跳过生成该 `url-test` 组，省去后台每 300 秒空跑测速 |
 | `regionPriority.targets.<GROUP>` 直接写数组 | 直接按新顺序整体替换（如 `AI: ['US', 'JP']` 立即按美→日排序），自动过滤未知地区码，并对 `AI` 组误含 `HK` 输出 403 预警 |
 | 桌面开启 `webrtcGuard.enabled: true` 但关了 `narrowTun.includeAI` | 自动向窄 TUN 补充 `198.18.0.0/16` 与系统 DNS 劫持，确保移出豁免的 STUN 域名能进入内核被拦截 |
 | `appProxy` 落点含首尾空格或引用暂缺节点的地区组 | 自动裁掉首尾空格（手机构建自检仍严格拦截报错）；被端口/规则引用的空地区组自动降级为 `select[AUTO, REJECT]`，杜绝 `AUTO ↔ 地区组` 判环与 `url-test` 误选 `DIRECT` |

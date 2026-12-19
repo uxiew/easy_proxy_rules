@@ -1,141 +1,48 @@
-#!url=https://gitee.com/uxiew/share/raw/main/rules.module
-#!name=！个人自定义规则
-#!desc=解决未被添加到配置文件，和模块中的一些网址。
-# 注意：本模块仅作早期通用补充规则，不含静态住宅链式跳板与完整 ai-strict.list；
-#       在 iOS 上运行 Claude App 的链式节点与防封要求见 docs/clients.md。
+#!name=easy_proxy_rules iOS 补充规则模块
+#!desc=供 iOS Shadowrocket 使用的轻量补充规则（注意：不含链式住宅跳板；iOS 登录 Claude/ChatGPT 的防封要求见 docs/clients.md）
 
-# sr: 2025-3-26 23:35:19
 [General]
-# 默认关闭 ipv6 支持，如果需要请手动开启
 ipv6 = false
 bypass-system = true
-skip-proxy = 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, localhost, *.local, e.crashlytics.com, captive.apple.com
+skip-proxy = 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10, localhost, *.local, *.ts.net, captive.apple.com
 
 [Rule]
-
-### ——————— 直连——————
-
-DOMAIN-SUFFIX, topthink.com, DIRECT
-
-DOMAIN-SUFFIX, zhihu.com, DIRECT
-
-DOMAIN-SUFFIX, aliyun.com, DIRECT
-
-DOMAIN-SUFFIX, gitee.com, DIRECT
-
-#DOMAIN-SUFFIX, npmjs.com, DIRECT
-
-DOMAIN-SUFFIX, bilibili.com, DIRECT
-
-#DOMAIN-SUFFIX, byted.org, DIRECT
-
-DOMAIN-SUFFIX, lanzou*.com, DIRECT
-
-###	————---—代理 —————
-
-# DOMAIN-SUFFIX, 103.101.205.226, PROXY
-
-# DOMAIN-SUFFIX, cloudinary.com, PROXY
-
-DOMAIN-SUFFIX, linux.do, PROXY
-
-DOMAIN-SUFFIX, discord.com, PROXY
-
-DOMAIN-SUFFIX, ahhhhfs.com, PROXY
-
-DOMAIN-SUFFIX, rsbuild.dev, PROXY
-
-DOMAIN-SUFFIX, webdevmastery.com, PROXY
-
-DOMAIN-SUFFIX, googleadservices.com, PROXY
-
-DOMAIN-SUFFIX, googleapis.com, PROXY
-
-DOMAIN-SUFFIX, tiktok.com, PROXY
-
-DOMAIN-SUFFIX, static.frontendmasters.com, PROXY
-
-### ------ download --------
-
-DOMAIN-SUFFIX, trbt.cc, PROXY
-
-DOMAIN-SUFFIX, coderprog.com, PROXY
-
-DOMAIN-SUFFIX, downloadlynet.ir, DIRECT
-
-DOMAIN-SUFFIX, downloadly.ir, PROXY
-
-DOMAIN-SUFFIX, tbit.to, PROXY
-
-DOMAIN-SUFFIX, naixi.net, PROXY
-
-### ——————— AI ———----——
-
-DOMAIN-SUFFIX, trae.ai, PROXY
-
-DOMAIN-SUFFIX, x.ai, PROXY
-
-DOMAIN-SUFFIX, phind.com, PROXY
-
-DOMAIN-SUFFIX, sourcegraph.com, PROXY
-
-DOMAIN-SUFFIX, chatgpt.com, PROXY
-
-DOMAIN-SUFFIX, openai.com, PROXY
-
-### ——-----—— 开发 ——----—
-
-DOMAIN-SUFFIX, docs.rs, PROXY
-
-# DOMAIN-SUFFIX, crates.io, PROXY
-
-DOMAIN-SUFFIX, dev.to, PROXY
-
-DOMAIN-SUFFIX, pub.dev, PROXY
-
-DOMAIN-SUFFIX, flutter.dev, PROXY
-
-DOMAIN-SUFFIX, jquery.com, PROXY
-
-DOMAIN-SUFFIX, visactor.io, PROXY
-
-DOMAIN-SUFFIX, jsdelivr.net, PROXY
-
-DOMAIN-SUFFIX, npmjs.org, PROXY
-
-DOMAIN-SUFFIX, codesandbox.io, PROXY
-
-DOMAIN-SUFFIX, pornhub.com, PROXY
-
-DOMAIN-SUFFIX, phncdn.com, PROXY
-
-DOMAIN-SUFFIX, easywithai.com, PROXY
-
-DOMAIN-SUFFIX, ciciai.com, PROXY
-
-DOMAIN-SUFFIX, chitchop.com, PROXY
-
-DOMAIN-SUFFIX, coze.com, PROXY
-
-DOMAIN-SUFFIX, trbbt.net, PROXY
-
-DOMAIN-SUFFIX, libhunt.com, PROXY
-
-DOMAIN-SUFFIX, pepsicola.cc, PROXY
-
-DOMAIN-SUFFIX, github.dev, PROXY
-
-DOMAIN-SUFFIX, vrporn.com, PROXY
-
-DOMAIN-SUFFIX, akamai-content-network.com, PROXY
-
-
-DOMAIN-SUFFIX, unsplash.com, PROXY
-
-DOMAIN-SUFFIX, itpanda.net, PROXY
-
-DOMAIN-SUFFIX, getmerlin.in, PROXY
-
-DOMAIN-SUFFIX, send.cm, PROXY
-
-DOMAIN-SUFFIX, youglish.com, PROXY
+# --- 核心 AI 代理（Claude / ChatGPT / Gemini） ---
+DOMAIN-SUFFIX,anthropic.com,PROXY
+DOMAIN-SUFFIX,claude.ai,PROXY
+DOMAIN-SUFFIX,claude.com,PROXY
+DOMAIN-SUFFIX,openai.com,PROXY
+DOMAIN-SUFFIX,chatgpt.com,PROXY
+DOMAIN-SUFFIX,chat.com,PROXY
+DOMAIN-SUFFIX,oaistatic.com,PROXY
+DOMAIN-SUFFIX,oaiusercontent.com,PROXY
+DOMAIN-SUFFIX,challenges.cloudflare.com,PROXY
+DOMAIN-SUFFIX,gemini.google.com,PROXY
+DOMAIN-SUFFIX,aistudio.google.com,PROXY
+DOMAIN-SUFFIX,generativelanguage.googleapis.com,PROXY
+DOMAIN-SUFFIX,googleapis.com,PROXY
+DOMAIN-SUFFIX,gstatic.com,PROXY
+DOMAIN-SUFFIX,x.ai,PROXY
+DOMAIN-SUFFIX,grok.com,PROXY
+DOMAIN-SUFFIX,cursor.com,PROXY
+DOMAIN-SUFFIX,perplexity.ai,PROXY
+
+# --- 常见开发与社区 ---
+DOMAIN-SUFFIX,linux.do,PROXY
+DOMAIN-SUFFIX,discord.com,PROXY
+DOMAIN-SUFFIX,docs.rs,PROXY
+DOMAIN-SUFFIX,crates.io,PROXY
+DOMAIN-SUFFIX,pub.dev,PROXY
+DOMAIN-SUFFIX,flutter.dev,PROXY
+DOMAIN-SUFFIX,jsdelivr.net,PROXY
+DOMAIN-SUFFIX,npmjs.org,PROXY
+DOMAIN-SUFFIX,github.dev,PROXY
+
+# --- 国内直连补充（修复原先非法的 lanzou*.com 通配写法） ---
+DOMAIN-SUFFIX,zhihu.com,DIRECT
+DOMAIN-SUFFIX,aliyun.com,DIRECT
+DOMAIN-SUFFIX,gitee.com,DIRECT
+DOMAIN-SUFFIX,bilibili.com,DIRECT
+DOMAIN-SUFFIX,lanzoui.com,DIRECT
+DOMAIN-SUFFIX,lanzouv.com,DIRECT
+DOMAIN-SUFFIX,lanzoux.com,DIRECT
